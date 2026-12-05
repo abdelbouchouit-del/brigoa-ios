@@ -29,8 +29,84 @@ workflows:
           echo "=== Codegen artifacts ==="
           ls ios/build/generated/ios/ 2>/dev/null || echo "(empty)"
           if [ ! -f ios/build/generated/ios/ReactAppDependencyProvider.podspec ]; then
-            echo "--- generateAppDependencyProvider missed — creating files from templates ---"
-            node -e "var fs=require('fs'),path=require('path'),d=path.resolve('ios/build/generated/ios'),tpl=path.resolve('node_modules/react-native/scripts/codegen/templates'),pkg=JSON.parse(fs.readFileSync('node_modules/react-native/package.json','utf8'));fs.mkdirSync(d,{recursive:true});fs.writeFileSync(path.join(d,'RCTAppDependencyProvider.h'),fs.readFileSync(path.join(tpl,'RCTAppDependencyProviderH.template'),'utf8'));fs.writeFileSync(path.join(d,'RCTAppDependencyProvider.mm'),fs.readFileSync(path.join(tpl,'RCTAppDependencyProviderMM.template'),'utf8'));var spec=fs.readFileSync(path.join(tpl,'ReactAppDependencyProvider.podspec.template'),'utf8').replace(/{react-native-version}/g,pkg.version).replace(/{react-native-licence}/g,pkg.license);fs.writeFileSync(path.join(d,'ReactAppDependencyProvider.podspec'),spec);console.log('Created ReactAppDependencyProvider files v'+pkg.version);"
+            echo "--- Templates not in npm pkg — writing files from hardcoded content ---"
+            cat > /tmp/gen_provider.js << 'JSEOF'
+          var fs=require('fs'),path=require('path');
+          var d=path.resolve('ios/build/generated/ios');
+          fs.mkdirSync(d,{recursive:true});
+          var rn=JSON.parse(fs.readFileSync('node_modules/react-native/package.json','utf8'));
+          fs.writeFileSync(path.join(d,'RCTAppDependencyProvider.h'),
+          '/*\n * Copyright (c) Meta Platforms, Inc. and affiliates.\n' +
+          ' *\n * This source code is licensed under the MIT license found in the\n' +
+          ' * LICENSE file in the root directory of this source tree.\n */\n\n\n' +
+          '#import <Foundation/Foundation.h>\n\n' +
+          '#if __has_include(<React-RCTAppDelegate/RCTDependencyProvider.h>)\n' +
+          '#import <React-RCTAppDelegate/RCTDependencyProvider.h>\n' +
+          '#elif __has_include(<React_RCTAppDelegate/RCTDependencyProvider.h>)\n' +
+          '#import <React_RCTAppDelegate/RCTDependencyProvider.h>\n' +
+          '#else\n' +
+          '#import "RCTDependencyProvider.h"\n' +
+          '#endif\n\n' +
+          'NS_ASSUME_NONNULL_BEGIN\n\n' +
+          '@interface RCTAppDependencyProvider : NSObject <RCTDependencyProvider>\n\n' +
+          '@end\n\n' +
+          'NS_ASSUME_NONNULL_END\n');
+          fs.writeFileSync(path.join(d,'RCTAppDependencyProvider.mm'),
+          '/*\n * Copyright (c) Meta Platforms, Inc. and affiliates.\n' +
+          ' *\n * This source code is licensed under the MIT license found in the\n' +
+          ' * LICENSE file in the root directory of this source tree.\n */\n\n' +
+          '#import "RCTAppDependencyProvider.h"\n' +
+          '#import <ReactCodegen/RCTModulesConformingToProtocolsProvider.h>\n' +
+          '#import <ReactCodegen/RCTThirdPartyComponentsProvider.h>\n' +
+          '#import <ReactCodegen/RCTUnstableModulesRequiringMainQueueSetupProvider.h>\n' +
+          '#import <ReactCodegen/RCTModuleProviders.h>\n\n' +
+          '@implementation RCTAppDependencyProvider\n\n' +
+          '- (nonnull NSArray<NSString *> *)URLRequestHandlerClassNames {\n' +
+          '  return RCTModulesConformingToProtocolsProvider.URLRequestHandlerClassNames;\n}\n\n' +
+          '- (nonnull NSArray<NSString *> *)imageDataDecoderClassNames {\n' +
+          '  return RCTModulesConformingToProtocolsProvider.imageDataDecoderClassNames;\n}\n\n' +
+          '- (nonnull NSArray<NSString *> *)imageURLLoaderClassNames {\n' +
+          '  return RCTModulesConformingToProtocolsProvider.imageURLLoaderClassNames;\n}\n\n' +
+          '- (nonnull NSArray<NSString *> *)unstableModulesRequiringMainQueueSetup {\n' +
+          '  return RCTUnstableModulesRequiringMainQueueSetupProvider.modules;\n}\n\n' +
+          '- (nonnull NSDictionary<NSString *,Class<RCTComponentViewProtocol>> *)thirdPartyFabricComponents {\n' +
+          '  return RCTThirdPartyComponentsProvider.thirdPartyFabricComponents;\n}\n\n' +
+          '- (nonnull NSDictionary<NSString *, id<RCTModuleProvider>> *)moduleProviders {\n' +
+          '  return RCTModuleProviders.moduleProviders;\n}\n\n' +
+          '@end\n');
+          fs.writeFileSync(path.join(d,'ReactAppDependencyProvider.podspec'),
+          '# Copyright (c) Meta Platforms, Inc. and affiliates.\n' +
+          '#\n' +
+          '# This source code is licensed under the MIT license found in the\n' +
+          '# LICENSE file in the root directory of this source tree.\n\n' +
+          'version = "'+rn.version+'"\n' +
+          "source = { :git => 'https://github.com/facebook/react-native.git' }\n" +
+          "if version == '1000.0.0'\n" +
+          "  source[:commit] = `git rev-parse HEAD`.strip if system(\"git rev-parse --git-dir > /dev/null 2>&1\")\n" +
+          'else\n' +
+          '  source[:tag] = "v#{version}"\n' +
+          'end\n\n' +
+          'Pod::Spec.new do |s|\n' +
+          '  s.name                   = "ReactAppDependencyProvider"\n' +
+          '  s.version                = version\n' +
+          '  s.summary                = "The third party dependency provider for the app"\n' +
+          '  s.homepage               = "https://reactnative.dev/"\n' +
+          '  s.documentation_url      = "https://reactnative.dev/"\n' +
+          '  s.license                = "MIT"\n' +
+          '  s.author                 = "Meta Platforms, Inc. and its affiliates"\n' +
+          '  s.platforms              = min_supported_versions\n' +
+          '  s.source                 = source\n' +
+          '  s.source_files           = "**/RCTAppDependencyProvider.{h,mm}"\n\n' +
+          "  # This guard prevent to install the dependencies when we run `pod install` in the old architecture.\n" +
+          '  s.pod_target_xcconfig    = {\n' +
+          '    "CLANG_CXX_LANGUAGE_STANDARD" => rct_cxx_language_standard(),\n' +
+          '    "DEFINES_MODULE" => "YES"\n' +
+          '  }\n\n' +
+          '  s.dependency "ReactCodegen"\n' +
+          'end\n');
+          console.log('SUCCESS: Created ReactAppDependencyProvider files v'+rn.version);
+          JSEOF
+            node /tmp/gen_provider.js
           fi
           if [ ! -f ios/build/generated/ios/ReactAppDependencyProvider.podspec ]; then
             echo "ERROR: ReactAppDependencyProvider.podspec NOT generated" && exit 1
