@@ -25,38 +25,14 @@ workflows:
 
       - name: Generate ReactAppDependencyProvider (Expo SDK 54 / RN 0.76 fix)
         script: |
-          # expo prebuild calls codegen with source='library' which skips generateAppDependencyProvider.
-          # We call generate-codegen-artifacts.js with -t ios explicitly to generate the podspec.
-          node node_modules/react-native/scripts/generate-codegen-artifacts.js \
-            -p . \
-            -t ios \
-            -o ios
-
-          echo "=== Verifying generated artifacts ==="
-          ls ios/build/generated/ios/ 2>/dev/null || echo "Nothing in ios/build/generated/ios"
-
-          if [ -f ios/build/generated/ios/ReactAppDependencyProvider.podspec ]; then
-            echo "SUCCESS: ReactAppDependencyProvider.podspec generated"
-          else
-            echo "ERROR: ReactAppDependencyProvider.podspec NOT found — aborting"
-            exit 1
+          node node_modules/react-native/scripts/generate-codegen-artifacts.js -p . -t ios -o ios
+          echo "=== Codegen artifacts ==="
+          ls ios/build/generated/ios/ 2>/dev/null || echo "(empty)"
+          if [ ! -f ios/build/generated/ios/ReactAppDependencyProvider.podspec ]; then
+            echo "ERROR: ReactAppDependencyProvider.podspec NOT generated" && exit 1
           fi
-
-          # Add pod reference to Podfile (required so CocoaPods finds it before pre_install hooks)
-          if ! grep -q "ReactAppDependencyProvider" ios/Podfile 2>/dev/null; then
-            python3 -c "
-import re
-with open('ios/Podfile', 'r') as f:
-    content = f.read()
-fix = \"pod 'ReactAppDependencyProvider', :path => './build/generated/ios'\\n\\n\"
-content = re.sub(r'^(target )', fix + r'\1', content, count=1, flags=re.MULTILINE)
-with open('ios/Podfile', 'w') as f:
-    f.write(content)
-print('[fix] ReactAppDependencyProvider path added to Podfile')
-"
-          else
-            echo "Podfile already references ReactAppDependencyProvider"
-          fi
+          echo "SUCCESS: ReactAppDependencyProvider.podspec present"
+          grep -q "ReactAppDependencyProvider" ios/Podfile 2>/dev/null || node -e "var fs=require('fs'),c=fs.readFileSync('ios/Podfile','utf8'),p=\"pod 'ReactAppDependencyProvider', :path => './build/generated/ios'\n\n\";fs.writeFileSync('ios/Podfile',c.replace(/^target /m,p+'target '));console.log('[fix] ReactAppDependencyProvider added to Podfile');"
 
       - name: Install CocoaPods dependencies
         script: cd ios && pod install --repo-update
