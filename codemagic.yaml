@@ -25,7 +25,7 @@ workflows:
 
     scripts:
       - name: Install npm dependencies
-        script: npm ci
+        script: npm install --legacy-peer-deps
 
       - name: Expo prebuild (clean)
         script: npx expo prebuild --clean --platform ios
