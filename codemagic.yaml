@@ -29,6 +29,10 @@ workflows:
           echo "=== Codegen artifacts ==="
           ls ios/build/generated/ios/ 2>/dev/null || echo "(empty)"
           if [ ! -f ios/build/generated/ios/ReactAppDependencyProvider.podspec ]; then
+            echo "--- generateAppDependencyProvider missed — creating files from templates ---"
+            node -e "var fs=require('fs'),path=require('path'),d=path.resolve('ios/build/generated/ios'),tpl=path.resolve('node_modules/react-native/scripts/codegen/templates'),pkg=JSON.parse(fs.readFileSync('node_modules/react-native/package.json','utf8'));fs.mkdirSync(d,{recursive:true});fs.writeFileSync(path.join(d,'RCTAppDependencyProvider.h'),fs.readFileSync(path.join(tpl,'RCTAppDependencyProviderH.template'),'utf8'));fs.writeFileSync(path.join(d,'RCTAppDependencyProvider.mm'),fs.readFileSync(path.join(tpl,'RCTAppDependencyProviderMM.template'),'utf8'));var spec=fs.readFileSync(path.join(tpl,'ReactAppDependencyProvider.podspec.template'),'utf8').replace(/{react-native-version}/g,pkg.version).replace(/{react-native-licence}/g,pkg.license);fs.writeFileSync(path.join(d,'ReactAppDependencyProvider.podspec'),spec);console.log('Created ReactAppDependencyProvider files v'+pkg.version);"
+          fi
+          if [ ! -f ios/build/generated/ios/ReactAppDependencyProvider.podspec ]; then
             echo "ERROR: ReactAppDependencyProvider.podspec NOT generated" && exit 1
           fi
           echo "SUCCESS: ReactAppDependencyProvider.podspec present"
