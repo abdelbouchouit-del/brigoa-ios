@@ -1,0 +1,17 @@
+{
+  "cli": { "version": ">= 24.0.0" },
+  "build": {
+    "development": { "developmentClient": true, "distribution": "internal" },
+    "preview": { "distribution": "internal" },
+    "production": { "ios": { "credentialsSource": "remote" }, "cache": { "key": "v27-rctlayout-wreturn-patch" }, "env": { "EAS_BUILD_SKIP_LOCKFILE_CHECK": "1" } }
+  },
+  "submit": {
+    "production": {
+      "ios": {
+        "appleId": "abdelbouchouit@hotmail.fr",
+        "appleTeamId": "LXV6K5JD5M",
+        "ascAppId": "6823745666"
+      }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "brigoa-ios",
+  "version": "1.0.0",
+  "main": "node_modules/expo/AppEntry.js",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "eas-build-post-install": "node eas-build-post-install.js"
+  },
+  "dependencies": {
+    "@react-native-async-storage/async-storage": "^2.1.2",
+    "expo": "~54.0.37",
+    "expo-status-bar": "~3.0.9",
+    "react": "18.3.1",
+    "react-native": "0.76.5",
+    "react-native-iap": "12.15.4",
+    "react-native-webview": "13.6.4"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "babel-preset-expo": "~54.0.0"
+  },
+  "private": true,
+  "codegenConfig": {
+    "name": "RNBrigoaAppSpec",
+    "type": "all",
+    "jsSrcsDir": "."
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "expo": {
+    "newArchEnabled": false,
+    "name": "BRI GO AI",
+    "slug": "brigoa-ai",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0A0E17"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.brigoa.expertbricolage",
+      "buildNumber": "5",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "BRI GO AI utilise la caméra pour analyser vos projets de bricolage.",
+        "NSMicrophoneUsageDescription": "BRI GO AI utilise le microphone pour les commandes vocales.",
+        "NSPhotoLibraryUsageDescription": "BRI GO AI accède à vos photos pour analyser vos projets."
+      }
+    },
+    "android": {
+      "package": "com.brigoa.expertbricolage"
+    },
+    "plugins": [
+      "react-native-iap",
+      "./plugins/withIapPodspecFix"
+    ],
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "a1089f2d-63e7-413d-9462-f2d377ef4e66"
+      }
+    },
+    "owner": "abdelbouchouit"
+  }
+}

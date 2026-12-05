@@ -1,0 +1,57 @@
+workflows:
+  ios-production:
+    name: BRI GO AI — iOS Production & TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+
+    environment:
+      groups:
+        # Variables à configurer dans Codemagic → Team Settings → Global variables:
+        # CM_CERTIFICATE           → fichier .p12 encodé en base64
+        # CM_CERTIFICATE_PASSWORD  → mot de passe du .p12
+        # CM_PROVISIONING_PROFILE  → fichier .mobileprovision encodé en base64
+        # APP_STORE_CONNECT_PRIVATE_KEY    → clé privée API App Store Connect (.p8)
+        # APP_STORE_CONNECT_KEY_IDENTIFIER → Key ID (ex: ABC123DEF4)
+        # APP_STORE_CONNECT_ISSUER_ID      → Issuer ID (UUID depuis App Store Connect)
+        - code_signing
+      node: v22
+      xcode: latest
+      cocoapods: default
+      vars:
+        XCODE_WORKSPACE: "BRI GO AI.xcworkspace"
+        XCODE_SCHEME: "BRI GO AI"
+        BUNDLE_ID: "com.brigoa.expertbricolage"
+        APPLE_TEAM_ID: "LXV6K5JD5M"
+
+    scripts:
+      - name: Install npm dependencies
+        script: npm ci
+
+      - name: Expo prebuild (clean)
+        script: npx expo prebuild --clean --platform ios
+
+      - name: Install CocoaPods dependencies
+        script: cd ios && pod install
+
+      - name: Set up code signing
+        script: |
+          keychain add-certificates
+          xcode-project use-profiles
+
+      - name: Build IPA for distribution
+        script: |
+          xcode-project build-ipa \
+            --workspace "ios/$XCODE_WORKSPACE" \
+            --scheme "$XCODE_SCHEME"
+
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+
+    publishing:
+      app_store_connect:
+        api_key: $APP_STORE_CONNECT_PRIVATE_KEY
+        key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
+        issuer_id: $APP_STORE_CONNECT_ISSUER_ID
+        submit_to_testflight: true
