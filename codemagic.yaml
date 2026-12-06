@@ -80,10 +80,31 @@
             end
           '''
 
+          expo_shadownode_fix = '''
+            begin
+              installer.pods_project.targets.each do |target|
+                if target.name == 'ExpoModulesCore'
+                  target.build_configurations.each do |config|
+                    config.build_settings['EXCLUDED_SOURCE_FILE_NAMES'] = '$(inherited) ExpoViewShadowNode.cpp'
+                  end
+                end
+              end
+              puts "[patch] ExpoModulesCore: ExpoViewShadowNode.cpp excluded (old-arch build)"
+            rescue => e
+              puts "[patch] ExpoViewShadowNode exclusion warning: " + e.message
+            end
+          '''
+
           marker = 'post_install do |installer|\n'
           if marker not in content:
               print('ERROR: post_install block not found in Podfile')
               import sys; sys.exit(1)
+
+          if 'ExpoViewShadowNode' not in content:
+              content = content.replace(marker, marker + expo_shadownode_fix, 1)
+              print('OK: ExpoViewShadowNode exclusion fix injected')
+          else:
+              print('OK: ExpoViewShadowNode exclusion fix already present')
 
           if 'remove_from_project' not in content:
               content = content.replace(marker, marker + dedup_ruby, 1)
@@ -118,6 +139,9 @@
           grep -q "React-RCTAppDelegate" ios/Podfile \
             && echo "OK: ReactCodegen header fix present" \
             || (echo "ERROR: ReactCodegen header fix missing" && exit 1)
+          grep -q "ExpoViewShadowNode" ios/Podfile \
+            && echo "OK: ExpoViewShadowNode exclusion fix present" \
+            || (echo "ERROR: ExpoViewShadowNode exclusion fix missing" && exit 1)
 
       - name: Install CocoaPods dependencies
         script: cd ios && pod install --repo-update
