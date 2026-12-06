@@ -23,56 +23,6 @@
       - name: Expo prebuild (clean)
         script: npx expo prebuild --clean --platform ios
 
-      - name: Overwrite RCTAppDependencyProvider.mm — old-arch compatible (no Fabric types)
-        script: |
-          python3 - << 'PYEOF'
-          import os, sys
-
-          mmfile = 'ios/build/generated/ios/RCTAppDependencyProvider.mm'
-          if not os.path.exists(mmfile):
-              print('RCTAppDependencyProvider.mm not found — skipping')
-              sys.exit(0)
-
-          with open(mmfile, 'r') as f:
-              original = f.read()
-          print('=== Original (before overwrite) ===')
-          print(original)
-
-          known_good = (
-              "// Copyright (c) Meta Platforms, Inc. and affiliates.\n"
-              "// This source code is licensed under the MIT license.\n"
-              "\n"
-              "#import \"RCTAppDependencyProvider.h\"\n"
-              "#import <ReactCodegen/RCTModulesConformingToProtocolsProvider.h>\n"
-              "\n"
-              "@implementation RCTAppDependencyProvider\n"
-              "\n"
-              "- (nonnull NSArray<NSString *> *)URLRequestHandlerClassNames {\n"
-              "  return RCTModulesConformingToProtocolsProvider.URLRequestHandlerClassNames;\n"
-              "}\n"
-              "\n"
-              "- (nonnull NSArray<NSString *> *)imageDataDecoderClassNames {\n"
-              "  return RCTModulesConformingToProtocolsProvider.imageDataDecoderClassNames;\n"
-              "}\n"
-              "\n"
-              "- (nonnull NSArray<NSString *> *)imageURLLoaderClassNames {\n"
-              "  return RCTModulesConformingToProtocolsProvider.imageURLLoaderClassNames;\n"
-              "}\n"
-              "\n"
-              "- (nonnull NSArray<NSString *> *)unstableModulesRequiringMainQueueSetup {\n"
-              "  return @[];\n"
-              "}\n"
-              "\n"
-              "@end\n"
-          )
-
-          with open(mmfile, 'w') as f:
-              f.write(known_good)
-          print('=== Written (new content) ===')
-          print(known_good)
-          print('OK: RCTAppDependencyProvider.mm overwritten — no Fabric types')
-          PYEOF
-
       - name: Patch Podfile — fix deployment target + duplicate targets + ReactCodegen headers
         script: |
           python3 - << 'PYEOF'
@@ -182,7 +132,7 @@
           ls "$GENERATED_DIR/" 2>/dev/null || echo "EMPTY"
 
           echo ""
-          echo "=== RCTAppDependencyProvider.mm first 40 lines ==="
+          echo "=== RCTAppDependencyProvider.mm first 40 lines (before fix) ==="
           head -40 "$GENERATED_DIR/RCTAppDependencyProvider.mm" 2>/dev/null || echo "Not found"
 
           # --- Fix 1: RCTDependencyProvider.h (relative import in .h file) ---
@@ -213,25 +163,69 @@
             echo "No .h files in $GENERATED_DIR"
           fi
 
-          # --- Fix 3: Scan ALL generated .mm and .h for missing <ReactCodegen/...> imports ---
-          echo ""
-          echo "=== Scanning generated files for <ReactCodegen/...> imports ==="
-          for srcfile in "$GENERATED_DIR"/*.mm "$GENERATED_DIR"/*.h; do
-            [ -f "$srcfile" ] || continue
-            grep -o '<ReactCodegen/[^>]*>' "$srcfile" 2>/dev/null | sed 's|<ReactCodegen/||;s|>||' | while read hfile; do
-              if [ ! -f "$PODS_REACTCODEGEN/$hfile" ]; then
-                echo "MISSING <ReactCodegen/$hfile> from $(basename $srcfile) -- creating stub"
-                printf '#pragma once\n#import <Foundation/Foundation.h>\n' > "$PODS_REACTCODEGEN/$hfile"
-                printf '#pragma once\n#import <Foundation/Foundation.h>\n' > "$GENERATED_DIR/$hfile"
-              else
-                echo "OK: <ReactCodegen/$hfile>"
-              fi
-            done
+          # --- Fix 3: Create stubs for new-arch-only headers (referenced by old .mm before overwrite) ---
+          for stub in RCTThirdPartyComponentsProvider RCTUnstableModulesRequiringMainQueueSetupProvider RCTModuleProviders; do
+            if [ ! -f "$PODS_REACTCODEGEN/${stub}.h" ]; then
+              printf '#pragma once\n#import <Foundation/Foundation.h>\n' > "$PODS_REACTCODEGEN/${stub}.h"
+              echo "Stub created: ${stub}.h"
+            fi
           done
 
           echo ""
           echo "=== ReactCodegen public headers final list ==="
           ls "$PODS_REACTCODEGEN/" 2>/dev/null
+
+      - name: Overwrite RCTAppDependencyProvider.mm — old-arch (AFTER pod install)
+        script: |
+          python3 - << 'PYEOF'
+          import os, sys
+
+          mmfile = 'ios/build/generated/ios/RCTAppDependencyProvider.mm'
+          if not os.path.exists(mmfile):
+              print('RCTAppDependencyProvider.mm not found — skipping')
+              sys.exit(0)
+
+          with open(mmfile, 'r') as f:
+              original = f.read()
+          print('=== Content BEFORE overwrite (pod install may have regenerated) ===')
+          print(original)
+
+          # pod install regenerates this file with new-arch Fabric methods.
+          # We overwrite it here (AFTER pod install) with old-arch-only content.
+          known_good = (
+              "// Copyright (c) Meta Platforms, Inc. and affiliates.\n"
+              "// This source code is licensed under the MIT license.\n"
+              "\n"
+              "#import \"RCTAppDependencyProvider.h\"\n"
+              "#import <ReactCodegen/RCTModulesConformingToProtocolsProvider.h>\n"
+              "\n"
+              "@implementation RCTAppDependencyProvider\n"
+              "\n"
+              "- (nonnull NSArray<NSString *> *)URLRequestHandlerClassNames {\n"
+              "  return RCTModulesConformingToProtocolsProvider.URLRequestHandlerClassNames;\n"
+              "}\n"
+              "\n"
+              "- (nonnull NSArray<NSString *> *)imageDataDecoderClassNames {\n"
+              "  return RCTModulesConformingToProtocolsProvider.imageDataDecoderClassNames;\n"
+              "}\n"
+              "\n"
+              "- (nonnull NSArray<NSString *> *)imageURLLoaderClassNames {\n"
+              "  return RCTModulesConformingToProtocolsProvider.imageURLLoaderClassNames;\n"
+              "}\n"
+              "\n"
+              "- (nonnull NSArray<NSString *> *)unstableModulesRequiringMainQueueSetup {\n"
+              "  return @[];\n"
+              "}\n"
+              "\n"
+              "@end\n"
+          )
+
+          with open(mmfile, 'w') as f:
+              f.write(known_good)
+          print('=== Written (new content — no Fabric types) ===')
+          print(known_good)
+          print('OK: RCTAppDependencyProvider.mm overwritten after pod install')
+          PYEOF
 
       - name: Set up code signing
         script: |
