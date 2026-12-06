@@ -141,7 +141,7 @@
               installer.pods_project.targets.each do |target|
                 if target.name == 'ExpoModulesCore'
                   target.build_configurations.each do |config|
-                    config.build_settings['EXCLUDED_SOURCE_FILE_NAMES'] = '$(inherited) ExpoView*.cpp'
+                    config.build_settings['EXCLUDED_SOURCE_FILE_NAMES'] = '$(inherited) ExpoView*.cpp EXJSIInstaller.mm'
                   end
                 end
               end
