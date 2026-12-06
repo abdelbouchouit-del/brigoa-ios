@@ -1,7 +1,5 @@
-// Simplified for Codemagic — only keeps patches needed for React Native 0.76.5 bugs.
-// EAS-specific patches (Yoga 2.x headers, ReactAppDependencyProvider, RCT-Folly stub,
-// Yoga.modulemap, xcconfig patching) have been removed: Codemagic uses standard CocoaPods
-// which installs the correct Yoga 3.x with YGDisplayContents/ForceFlattenView already present.
+// Patches for React Native 0.76.5 bugs on Codemagic (mac_mini_m2, standard CocoaPods).
+// Handles: RCTLayout.m -Wreturn-type, GCC_WARN_ABOUT_RETURN_TYPE, ReactAppDependencyProvider.
 const { withDangerousMod } = require('@expo/config-plugins');
 const path = require('path');
 const fs = require('fs');
@@ -81,6 +79,106 @@ module.exports = function withIapPodspecFix(config) {
         }
       } else {
         console.log('[withIapPodspecFix] GCC_WARN patch already in Podfile');
+      }
+
+      // --- Generate ReactAppDependencyProvider (RN 0.76 / npm pkg doesn't ship templates) ---
+      // The templates/ dir is in the git repo but NOT in the npm package, so the Node.js
+      // codegen cannot generate these files. We hardcode them here during expo prebuild so
+      // they are present before pod install runs use_react_native! codegen.
+      const generatedDir = path.join(platformProjectRoot, 'build', 'generated', 'ios');
+      const podspecPath = path.join(generatedDir, 'ReactAppDependencyProvider.podspec');
+      if (!fs.existsSync(podspecPath)) {
+        fs.mkdirSync(generatedDir, { recursive: true });
+        const rnPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'node_modules', 'react-native', 'package.json'), 'utf8'));
+        const ver = rnPkg.version;
+
+        fs.writeFileSync(path.join(generatedDir, 'RCTAppDependencyProvider.h'),
+          '/*\n * Copyright (c) Meta Platforms, Inc. and affiliates.\n' +
+          ' *\n * This source code is licensed under the MIT license found in the\n' +
+          ' * LICENSE file in the root directory of this source tree.\n */\n\n\n' +
+          '#import <Foundation/Foundation.h>\n\n' +
+          '#if __has_include(<React-RCTAppDelegate/RCTDependencyProvider.h>)\n' +
+          '#import <React-RCTAppDelegate/RCTDependencyProvider.h>\n' +
+          '#elif __has_include(<React_RCTAppDelegate/RCTDependencyProvider.h>)\n' +
+          '#import <React_RCTAppDelegate/RCTDependencyProvider.h>\n' +
+          '#else\n' +
+          '#import "RCTDependencyProvider.h"\n' +
+          '#endif\n\n' +
+          'NS_ASSUME_NONNULL_BEGIN\n\n' +
+          '@interface RCTAppDependencyProvider : NSObject <RCTDependencyProvider>\n\n' +
+          '@end\n\n' +
+          'NS_ASSUME_NONNULL_END\n'
+        );
+
+        fs.writeFileSync(path.join(generatedDir, 'RCTAppDependencyProvider.mm'),
+          '/*\n * Copyright (c) Meta Platforms, Inc. and affiliates.\n' +
+          ' *\n * This source code is licensed under the MIT license found in the\n' +
+          ' * LICENSE file in the root directory of this source tree.\n */\n\n' +
+          '#import "RCTAppDependencyProvider.h"\n' +
+          '#import <ReactCodegen/RCTModulesConformingToProtocolsProvider.h>\n' +
+          '#import <ReactCodegen/RCTThirdPartyComponentsProvider.h>\n' +
+          '#import <ReactCodegen/RCTUnstableModulesRequiringMainQueueSetupProvider.h>\n' +
+          '#import <ReactCodegen/RCTModuleProviders.h>\n\n' +
+          '@implementation RCTAppDependencyProvider\n\n' +
+          '- (nonnull NSArray<NSString *> *)URLRequestHandlerClassNames {\n' +
+          '  return RCTModulesConformingToProtocolsProvider.URLRequestHandlerClassNames;\n}\n\n' +
+          '- (nonnull NSArray<NSString *> *)imageDataDecoderClassNames {\n' +
+          '  return RCTModulesConformingToProtocolsProvider.imageDataDecoderClassNames;\n}\n\n' +
+          '- (nonnull NSArray<NSString *> *)imageURLLoaderClassNames {\n' +
+          '  return RCTModulesConformingToProtocolsProvider.imageURLLoaderClassNames;\n}\n\n' +
+          '- (nonnull NSArray<NSString *> *)unstableModulesRequiringMainQueueSetup {\n' +
+          '  return RCTUnstableModulesRequiringMainQueueSetupProvider.modules;\n}\n\n' +
+          '- (nonnull NSDictionary<NSString *,Class<RCTComponentViewProtocol>> *)thirdPartyFabricComponents {\n' +
+          '  return RCTThirdPartyComponentsProvider.thirdPartyFabricComponents;\n}\n\n' +
+          '- (nonnull NSDictionary<NSString *, id<RCTModuleProvider>> *)moduleProviders {\n' +
+          '  return RCTModuleProviders.moduleProviders;\n}\n\n' +
+          '@end\n'
+        );
+
+        fs.writeFileSync(podspecPath,
+          '# Copyright (c) Meta Platforms, Inc. and affiliates.\n' +
+          '#\n' +
+          '# This source code is licensed under the MIT license found in the\n' +
+          '# LICENSE file in the root directory of this source tree.\n\n' +
+          'version = "' + ver + '"\n' +
+          "source = { :git => 'https://github.com/facebook/react-native.git' }\n" +
+          "if version == '1000.0.0'\n" +
+          "  source[:commit] = `git rev-parse HEAD`.strip if system(\"git rev-parse --git-dir > /dev/null 2>&1\")\n" +
+          'else\n' +
+          '  source[:tag] = "v#{version}"\n' +
+          'end\n\n' +
+          'Pod::Spec.new do |s|\n' +
+          '  s.name                   = "ReactAppDependencyProvider"\n' +
+          '  s.version                = version\n' +
+          '  s.summary                = "The third party dependency provider for the app"\n' +
+          '  s.homepage               = "https://reactnative.dev/"\n' +
+          '  s.documentation_url      = "https://reactnative.dev/"\n' +
+          '  s.license                = "MIT"\n' +
+          '  s.author                 = "Meta Platforms, Inc. and its affiliates"\n' +
+          '  s.platforms              = min_supported_versions\n' +
+          '  s.source                 = source\n' +
+          '  s.source_files           = "**/RCTAppDependencyProvider.{h,mm}"\n\n' +
+          "  # This guard prevent to install the dependencies when we run `pod install` in the old architecture.\n" +
+          '  s.pod_target_xcconfig    = {\n' +
+          '    "CLANG_CXX_LANGUAGE_STANDARD" => rct_cxx_language_standard(),\n' +
+          '    "DEFINES_MODULE" => "YES"\n' +
+          '  }\n\n' +
+          '  s.dependency "ReactCodegen"\n' +
+          'end\n'
+        );
+        console.log('[withIapPodspecFix] Generated ReactAppDependencyProvider files v' + ver);
+      } else {
+        console.log('[withIapPodspecFix] ReactAppDependencyProvider.podspec already present');
+      }
+
+      // Inject pod reference into Podfile if not already there
+      const podRef = "pod 'ReactAppDependencyProvider'";
+      if (!podfile.includes(podRef)) {
+        const podLine = "pod 'ReactAppDependencyProvider', :path => './build/generated/ios'\n\n";
+        podfile = podfile.replace(/^target /m, podLine + 'target ');
+        console.log('[withIapPodspecFix] Injected ReactAppDependencyProvider pod into Podfile');
+      } else {
+        console.log('[withIapPodspecFix] ReactAppDependencyProvider already in Podfile');
       }
 
       fs.writeFileSync(podfilePath, podfile, 'utf8');
