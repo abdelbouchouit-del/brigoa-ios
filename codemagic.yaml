@@ -37,18 +37,17 @@ workflows:
           keychain add-certificates
           xcode-project use-profiles
 
-      - name: Find xcworkspace and build IPA
+      - name: Build IPA for distribution
         script: |
-          echo "=== ios/ contents ==="
-          ls -la ios/ | grep -E "\.xcworkspace|\.xcodeproj|Podfile"
           WORKSPACE=$(find ios -maxdepth 1 -name "*.xcworkspace" | head -1)
           if [ -z "$WORKSPACE" ]; then
             echo "ERROR: No xcworkspace found in ios/" && ls ios/ && exit 1
           fi
-          echo "Using workspace: $WORKSPACE"
+          SCHEME=$(basename "${WORKSPACE%.xcworkspace}")
+          echo "workspace=$WORKSPACE  scheme=$SCHEME"
           xcode-project build-ipa \
             --workspace "$WORKSPACE" \
-            --scheme "$XCODE_SCHEME"
+            --scheme "$SCHEME"
 
     artifacts:
       - build/ios/ipa/*.ipa
