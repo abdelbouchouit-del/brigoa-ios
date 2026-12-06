@@ -127,8 +127,7 @@
           SCHEME=$(basename "${WORKSPACE%.xcworkspace}")
           echo "workspace=$WORKSPACE  scheme=$SCHEME"
 
-          # Use direct xcodebuild to capture real clang error messages
-          set -o pipefail
+          # Archive with direct xcodebuild (shows real clang errors)
           xcodebuild \
             -workspace "$WORKSPACE" \
             -scheme "$SCHEME" \
@@ -140,32 +139,31 @@
             CODE_SIGN_STYLE=Manual \
             COMPILER_INDEX_STORE_ENABLE=NO \
             2>&1 | tee /tmp/xcodebuild_full.log
-
           XCODE_EXIT=${PIPESTATUS[0]}
+
           if [ $XCODE_EXIT -ne 0 ]; then
             echo ""
             echo "=== REAL CLANG ERRORS ==="
-            grep "error:" /tmp/xcodebuild_full.log | grep -v "warning:" | head -50
+            grep "error:" /tmp/xcodebuild_full.log | head -50
             exit $XCODE_EXIT
           fi
 
-          # Export IPA from xcarchive
-          cat > /tmp/ExportOptions.plist << 'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>method</key>
-  <string>app-store</string>
-  <key>teamID</key>
-  <string>LXV6K5JD5M</string>
-  <key>uploadBitcode</key>
-  <false/>
-  <key>compileBitcode</key>
-  <false/>
-</dict>
-</plist>
-PLIST
+          # Write ExportOptions.plist using python (avoids YAML heredoc issues)
+          python3 -c "
+          content = '''<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+          <plist version=\"1.0\">
+          <dict>
+            <key>method</key><string>app-store</string>
+            <key>teamID</key><string>LXV6K5JD5M</string>
+            <key>uploadBitcode</key><false/>
+            <key>compileBitcode</key><false/>
+          </dict>
+          </plist>'''
+          open('/tmp/ExportOptions.plist', 'w').write(content)
+          print('ExportOptions.plist written')
+          "
+
           mkdir -p build/ios/ipa
           xcodebuild -exportArchive \
             -archivePath build/ios/xcarchive/${SCHEME}.xcarchive \
