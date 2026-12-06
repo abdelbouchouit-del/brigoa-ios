@@ -23,7 +23,35 @@
       - name: Expo prebuild (clean)
         script: npx expo prebuild --clean --platform ios
 
-      - name: Patch Podfile — all fixes
+      - name: Fix missing RCTDependencyProvider.h
+        script: |
+          GENERATED_DIR="ios/build/generated/ios"
+          TARGET="$GENERATED_DIR/RCTDependencyProvider.h"
+
+          echo "=== Searching all locations ==="
+          find . -name "RCTDependencyProvider.h" 2>/dev/null | head -20
+          find /Users/builder -name "RCTDependencyProvider.h" 2>/dev/null | head -10
+
+          echo "=== RCTAppDependencyProvider.h first 20 lines ==="
+          head -20 "$GENERATED_DIR/RCTAppDependencyProvider.h" 2>/dev/null || echo "File not found"
+
+          FOUND=$(find . -name "RCTDependencyProvider.h" 2>/dev/null | head -1)
+          FOUND2=$(find /Users/builder -name "RCTDependencyProvider.h" 2>/dev/null | head -1)
+          SRC="${FOUND:-$FOUND2}"
+
+          if [ -n "$SRC" ]; then
+            cp "$SRC" "$TARGET"
+            echo "OK: Copied from $SRC"
+          else
+            echo "File not found anywhere — generating minimal stub"
+            mkdir -p "$GENERATED_DIR"
+            printf '#pragma once\n#import <Foundation/Foundation.h>\n@protocol RCTDependencyProvider <NSObject>\n@end\n' > "$TARGET"
+            echo "OK: Stub written"
+          fi
+          echo "--- Written content ---"
+          cat "$TARGET"
+
+      - name: Patch Podfile — fix deployment target + remove duplicate targets
         script: |
           python3 - << 'PYEOF'
           with open('ios/Podfile', 'r') as f:
@@ -54,19 +82,6 @@
             puts "[patch] iOS deployment targets enforced >= 15.0"
           '''
 
-          header_fix_ruby = '''
-            installer.pods_project.targets.each do |target|
-              if target.name == 'ReactCodegen'
-                target.build_configurations.each do |config|
-                  existing = config.build_settings['HEADER_SEARCH_PATHS'] || '$(inherited)'
-                  extra = '"$(PODS_ROOT)/Headers/Public/React-Core" "$(PODS_ROOT)/Headers/Private/React-Core" "$(PODS_CONFIGURATION_BUILD_DIR)/React-Core/react/renderer/graphics/platform/ios"'
-                  config.build_settings['HEADER_SEARCH_PATHS'] = "#{existing} #{extra}"
-                end
-              end
-            end
-            puts "[patch] ReactCodegen header search paths fixed"
-          '''
-
           marker = 'post_install do |installer|\n'
           if marker not in content:
               print('ERROR: post_install block not found in Podfile')
@@ -84,12 +99,6 @@
           else:
               print('OK: deployment target fix already present')
 
-          if 'ReactCodegen' not in content:
-              content = content.replace(marker, marker + header_fix_ruby, 1)
-              print('OK: ReactCodegen header search path fix injected')
-          else:
-              print('OK: ReactCodegen fix already present')
-
           with open('ios/Podfile', 'w') as f:
               f.write(content)
           PYEOF
@@ -102,9 +111,6 @@
           grep -q "IPHONEOS_DEPLOYMENT_TARGET" ios/Podfile \
             && echo "OK: deployment target fix present" \
             || (echo "ERROR: deployment target fix missing" && exit 1)
-          grep -q "ReactCodegen" ios/Podfile \
-            && echo "OK: ReactCodegen header fix present" \
-            || (echo "ERROR: ReactCodegen header fix missing" && exit 1)
 
       - name: Install CocoaPods dependencies
         script: cd ios && pod install --repo-update
