@@ -23,42 +23,49 @@ workflows:
       - name: Expo prebuild (clean)
         script: npx expo prebuild --clean --platform ios
 
-      - name: Patch Podfile — inject ALLOW_TARGET_PLATFORM_SPECIALIZATION inside post_install
+      - name: Patch Podfile — remove duplicate React-Core_privacy targets
         script: |
           python3 - << 'PYEOF'
           with open('ios/Podfile', 'r') as f:
               content = f.read()
 
-          insertion = """
-            # Build 12 fix: Multiple commands produce React-Core_privacy.bundle (Xcode 15+/27)
-            installer.pods_project.targets.each do |target|
-              target.build_configurations.each do |config|
-                config.build_settings['ALLOW_TARGET_PLATFORM_SPECIALIZATION'] = 'YES'
+          # Inject INSIDE existing post_install block (expo prebuild generates exactly one)
+          dedup_ruby = '''
+            # Build 13 fix: Remove duplicate React-Core_privacy targets
+            # (causes "Multiple commands produce" error with Xcode new build system)
+            begin
+              dups = installer.pods_project.targets.select do |t|
+                t.name =~ /React-Core-[0-9a-f]{8}-React-Core_privacy/
               end
+              dups.each(&:remove_from_project)
+              installer.pods_project.save unless dups.empty?
+              puts "[Build 13] Removed " + dups.count.to_s + " duplicate React-Core_privacy targets"
+            rescue => e
+              puts "[Build 13] Warning: " + e.message
             end
-          """
+          '''
 
-          if 'ALLOW_TARGET_PLATFORM_SPECIALIZATION' not in content:
-              content = content.replace(
-                  'post_install do |installer|\n',
-                  'post_install do |installer|\n' + insertion,
-                  1
-              )
+          marker = 'post_install do |installer|\n'
+          if 'remove_from_project' not in content and marker in content:
+              content = content.replace(marker, marker + dedup_ruby, 1)
               with open('ios/Podfile', 'w') as f:
                   f.write(content)
-              print('OK: ALLOW_TARGET_PLATFORM_SPECIALIZATION injected inside post_install')
+              print('OK: dedup fix injected inside post_install')
+          elif 'remove_from_project' in content:
+              print('OK: fix already present')
           else:
-              print('OK: already present')
+              print('ERROR: post_install block not found')
+              import sys; sys.exit(1)
           PYEOF
 
-      - name: Verify Podfile Ruby fix injected
+      - name: Verify Podfile patches injected
         script: |
           grep -q "__rnadp_podfile_fix__" ios/Podfile \
-            && echo "OK: ReactAppDependencyProvider Ruby fix is in Podfile" \
-            || (echo "ERROR: Ruby fix not found — config plugin failed to patch Podfile" && exit 1)
-          grep -q "ALLOW_TARGET_PLATFORM_SPECIALIZATION" ios/Podfile \
-            && echo "OK: ALLOW_TARGET_PLATFORM_SPECIALIZATION is in Podfile" \
-            || (echo "ERROR: Podfile patch failed" && exit 1)
+            && echo "OK: ReactAppDependencyProvider Ruby fix present" \
+            || (echo "ERROR: Ruby fix missing" && exit 1)
+          grep -q "remove_from_project" ios/Podfile \
+            && echo "OK: dedup fix present" \
+            || (echo "ERROR: dedup fix missing" && exit 1)
 
       - name: Install CocoaPods dependencies
         script: cd ios && pod install --repo-update
