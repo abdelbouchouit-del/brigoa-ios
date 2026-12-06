@@ -21,10 +21,5 @@
     "@babel/core": "^7.25.2",
     "babel-preset-expo": "~54.0.0"
   },
-  "private": true,
-  "codegenConfig": {
-    "name": "RNBrigoaAppSpec",
-    "type": "all",
-    "jsSrcsDir": "."
-  }
+  "private": true
 }

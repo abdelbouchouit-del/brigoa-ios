@@ -1,6 +1,6 @@
 ﻿workflows:
   ios-production:
-    name: BRI GO AI â€” iOS Production & TestFlight
+    name: BRI GO AI — iOS Production & TestFlight
     instance_type: mac_mini_m2
     max_build_duration: 120
 
@@ -23,14 +23,24 @@
       - name: Expo prebuild (clean)
         script: npx expo prebuild --clean --platform ios
 
-      - name: Patch Podfile â€” fix deployment target + remove duplicate targets
+      - name: Show generated RCTAppDependencyProvider
+        script: |
+          FILE="ios/build/generated/ios/RCTAppDependencyProvider.mm"
+          if [ -f "$FILE" ]; then
+            echo "=== RCTAppDependencyProvider.mm (first 100 lines) ==="
+            head -100 "$FILE"
+          else
+            echo "File not found at: $FILE"
+            find ios/build -name "RCTAppDependencyProvider*" 2>/dev/null | head -5
+          fi
+
+      - name: Patch Podfile — fix deployment target + remove duplicate targets
         script: |
           python3 - << 'PYEOF'
           with open('ios/Podfile', 'r') as f:
               content = f.read()
 
           dedup_ruby = '''
-            # Fix: Remove duplicate React-Core_privacy targets (Multiple commands produce error)
             begin
               dups = installer.pods_project.targets.select do |t|
                 t.name =~ /React-Core-[0-9a-f]{8}-React-Core_privacy/
@@ -44,8 +54,6 @@
           '''
 
           deploy_target_ruby = '''
-            # Fix: raise iOS deployment target to 15.0 for pods below that
-            # Xcode 27.2 requires minimum iOS 15.0 (RNCAsyncStorage etc set 9.0)
             installer.pods_project.targets.each do |target|
               target.build_configurations.each do |config|
                 dt = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
@@ -94,13 +102,11 @@
         script: |
           keychain initialize
 
-          # Decode CM_CERTIFICATE (base64 .p12) to a file, then import into keychain
           echo $CM_CERTIFICATE | base64 --decode > /tmp/cert.p12
           keychain add-certificates \
             --certificate /tmp/cert.p12 \
             --certificate-password $CM_CERTIFICATE_PASSWORD
 
-          # Decode CM_PROVISIONING_PROFILE and install it
           echo $CM_PROVISIONING_PROFILE | base64 --decode > /tmp/profile.mobileprovision
           mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles/
           cp /tmp/profile.mobileprovision ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
@@ -120,12 +126,55 @@
           fi
           SCHEME=$(basename "${WORKSPACE%.xcworkspace}")
           echo "workspace=$WORKSPACE  scheme=$SCHEME"
-          xcode-project build-ipa \
-            --workspace "$WORKSPACE" \
-            --scheme "$SCHEME"
+
+          # Use direct xcodebuild to capture real clang error messages
+          set -o pipefail
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -archivePath build/ios/xcarchive/${SCHEME}.xcarchive \
+            archive \
+            DEVELOPMENT_TEAM=$APPLE_TEAM_ID \
+            CODE_SIGN_IDENTITY="iPhone Distribution" \
+            CODE_SIGN_STYLE=Manual \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            2>&1 | tee /tmp/xcodebuild_full.log
+
+          XCODE_EXIT=${PIPESTATUS[0]}
+          if [ $XCODE_EXIT -ne 0 ]; then
+            echo ""
+            echo "=== REAL CLANG ERRORS ==="
+            grep "error:" /tmp/xcodebuild_full.log | grep -v "warning:" | head -50
+            exit $XCODE_EXIT
+          fi
+
+          # Export IPA from xcarchive
+          cat > /tmp/ExportOptions.plist << 'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>method</key>
+  <string>app-store</string>
+  <key>teamID</key>
+  <string>LXV6K5JD5M</string>
+  <key>uploadBitcode</key>
+  <false/>
+  <key>compileBitcode</key>
+  <false/>
+</dict>
+</plist>
+PLIST
+          mkdir -p build/ios/ipa
+          xcodebuild -exportArchive \
+            -archivePath build/ios/xcarchive/${SCHEME}.xcarchive \
+            -exportOptionsPlist /tmp/ExportOptions.plist \
+            -exportPath build/ios/ipa/
 
     artifacts:
       - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_full.log
       - /tmp/xcodebuild_logs/*.log
       - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
 
