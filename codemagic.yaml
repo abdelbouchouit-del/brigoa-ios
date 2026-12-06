@@ -73,9 +73,10 @@ workflows:
       - name: Set up code signing
         script: |
           keychain initialize
-          # Build 14 fix: generate a fresh Distribution cert + private key on the build machine
-          # (fetch-signing-files alone fails with "Cannot save Signing Certificates without private key")
-          app-store-connect create-certificate \
+          # Build 15 fix: generate RSA private key on the fly (CERTIFICATE_PRIVATE_KEY required)
+          # then use the non-deprecated command `certificates create`
+          export CERTIFICATE_PRIVATE_KEY=$(openssl genrsa 2048 2>/dev/null)
+          app-store-connect certificates create \
             --type IOS_DISTRIBUTION \
             --save
           keychain add-certificates
