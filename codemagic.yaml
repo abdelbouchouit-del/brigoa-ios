@@ -23,49 +23,69 @@ workflows:
       - name: Expo prebuild (clean)
         script: npx expo prebuild --clean --platform ios
 
-      - name: Patch Podfile — remove duplicate React-Core_privacy targets
+      - name: Patch Podfile — fix deployment target + remove duplicate targets
         script: |
           python3 - << 'PYEOF'
           with open('ios/Podfile', 'r') as f:
               content = f.read()
 
-          # Inject INSIDE existing post_install block (expo prebuild generates exactly one)
           dedup_ruby = '''
-            # Build 13 fix: Remove duplicate React-Core_privacy targets
-            # (causes "Multiple commands produce" error with Xcode new build system)
+            # Fix: Remove duplicate React-Core_privacy targets (Multiple commands produce error)
             begin
               dups = installer.pods_project.targets.select do |t|
                 t.name =~ /React-Core-[0-9a-f]{8}-React-Core_privacy/
               end
               dups.each(&:remove_from_project)
               installer.pods_project.save unless dups.empty?
-              puts "[Build 13] Removed " + dups.count.to_s + " duplicate React-Core_privacy targets"
+              puts "[patch] Removed " + dups.count.to_s + " duplicate React-Core_privacy targets"
             rescue => e
-              puts "[Build 13] Warning: " + e.message
+              puts "[patch] dedup warning: " + e.message
             end
           '''
 
+          deploy_target_ruby = '''
+            # Fix: raise iOS deployment target to 15.0 for pods below that
+            # Xcode 27.2 requires minimum iOS 15.0 (RNCAsyncStorage etc set 9.0)
+            installer.pods_project.targets.each do |target|
+              target.build_configurations.each do |config|
+                dt = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+                if dt && dt.to_f < 15.0
+                  config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+                end
+              end
+            end
+            puts "[patch] iOS deployment targets enforced >= 15.0"
+          '''
+
           marker = 'post_install do |installer|\n'
-          if 'remove_from_project' not in content and marker in content:
-              content = content.replace(marker, marker + dedup_ruby, 1)
-              with open('ios/Podfile', 'w') as f:
-                  f.write(content)
-              print('OK: dedup fix injected inside post_install')
-          elif 'remove_from_project' in content:
-              print('OK: fix already present')
-          else:
-              print('ERROR: post_install block not found')
+          if marker not in content:
+              print('ERROR: post_install block not found in Podfile')
               import sys; sys.exit(1)
+
+          if 'remove_from_project' not in content:
+              content = content.replace(marker, marker + dedup_ruby, 1)
+              print('OK: dedup fix injected')
+          else:
+              print('OK: dedup fix already present')
+
+          if 'IPHONEOS_DEPLOYMENT_TARGET' not in content:
+              content = content.replace(marker, marker + deploy_target_ruby, 1)
+              print('OK: deployment target fix injected')
+          else:
+              print('OK: deployment target fix already present')
+
+          with open('ios/Podfile', 'w') as f:
+              f.write(content)
           PYEOF
 
       - name: Verify Podfile patches injected
         script: |
-          grep -q "__rnadp_podfile_fix__" ios/Podfile \
-            && echo "OK: ReactAppDependencyProvider Ruby fix present" \
-            || (echo "ERROR: Ruby fix missing" && exit 1)
           grep -q "remove_from_project" ios/Podfile \
             && echo "OK: dedup fix present" \
             || (echo "ERROR: dedup fix missing" && exit 1)
+          grep -q "IPHONEOS_DEPLOYMENT_TARGET" ios/Podfile \
+            && echo "OK: deployment target fix present" \
+            || (echo "ERROR: deployment target fix missing" && exit 1)
 
       - name: Install CocoaPods dependencies
         script: cd ios && pod install --repo-update
@@ -104,58 +124,9 @@ workflows:
           fi
           SCHEME=$(basename "${WORKSPACE%.xcworkspace}")
           echo "workspace=$WORKSPACE  scheme=$SCHEME"
-
-          mkdir -p build/ios/xcarchive build/ios/ipa /tmp/xcodebuild_logs
-
-          # Build 17: xcodebuild direct — xcode-project build-ipa cachait stderr
-          xcodebuild \
-            -workspace "$WORKSPACE" \
-            -scheme "$SCHEME" \
-            -configuration Release \
-            -archivePath build/ios/xcarchive/BRIGOAI.xcarchive \
-            archive \
-            CODE_SIGN_STYLE=Manual \
-            DEVELOPMENT_TEAM=LXV6K5JD5M \
-            CODE_SIGN_IDENTITY="iPhone Distribution" \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            2>&1 | tee /tmp/xcodebuild_logs/archive.log | \
-            grep -E "(error:|Build FAILED|FAILED|❌)" || true
-
-          XCODE_EXIT=${PIPESTATUS[0]}
-          if [ "$XCODE_EXIT" -ne 0 ]; then
-            echo ""
-            echo "=== XCODEBUILD ARCHIVE FAILED (exit $XCODE_EXIT) ==="
-            echo "=== TOUTES LES LIGNES error: ==="
-            grep -n "error:" /tmp/xcodebuild_logs/archive.log | head -100
-            echo "=== DERNIÈRES 100 LIGNES ==="
-            tail -100 /tmp/xcodebuild_logs/archive.log
-            exit "$XCODE_EXIT"
-          fi
-
-          # Export IPA
-          cat > /tmp/ExportOptions.plist << 'PLIST'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key>
-            <string>app-store</string>
-            <key>teamID</key>
-            <string>LXV6K5JD5M</string>
-            <key>uploadSymbols</key>
-            <true/>
-          </dict>
-          </plist>
-          PLIST
-
-          xcodebuild \
-            -exportArchive \
-            -archivePath build/ios/xcarchive/BRIGOAI.xcarchive \
-            -exportPath build/ios/ipa \
-            -exportOptionsPlist /tmp/ExportOptions.plist \
-            2>&1 | tee /tmp/xcodebuild_logs/export.log
-          echo "IPA:"
-          ls -lh build/ios/ipa/
+          xcode-project build-ipa \
+            --workspace "$WORKSPACE" \
+            --scheme "$SCHEME"
 
     artifacts:
       - build/ios/ipa/*.ipa
