@@ -104,9 +104,58 @@ workflows:
           fi
           SCHEME=$(basename "${WORKSPACE%.xcworkspace}")
           echo "workspace=$WORKSPACE  scheme=$SCHEME"
-          xcode-project build-ipa \
-            --workspace "$WORKSPACE" \
-            --scheme "$SCHEME"
+
+          mkdir -p build/ios/xcarchive build/ios/ipa /tmp/xcodebuild_logs
+
+          # Build 17: xcodebuild direct — xcode-project build-ipa cachait stderr
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -archivePath build/ios/xcarchive/BRIGOAI.xcarchive \
+            archive \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM=LXV6K5JD5M \
+            CODE_SIGN_IDENTITY="iPhone Distribution" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            2>&1 | tee /tmp/xcodebuild_logs/archive.log | \
+            grep -E "(error:|Build FAILED|FAILED|❌)" || true
+
+          XCODE_EXIT=${PIPESTATUS[0]}
+          if [ "$XCODE_EXIT" -ne 0 ]; then
+            echo ""
+            echo "=== XCODEBUILD ARCHIVE FAILED (exit $XCODE_EXIT) ==="
+            echo "=== TOUTES LES LIGNES error: ==="
+            grep -n "error:" /tmp/xcodebuild_logs/archive.log | head -100
+            echo "=== DERNIÈRES 100 LIGNES ==="
+            tail -100 /tmp/xcodebuild_logs/archive.log
+            exit "$XCODE_EXIT"
+          fi
+
+          # Export IPA
+          cat > /tmp/ExportOptions.plist << 'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store</string>
+            <key>teamID</key>
+            <string>LXV6K5JD5M</string>
+            <key>uploadSymbols</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+
+          xcodebuild \
+            -exportArchive \
+            -archivePath build/ios/xcarchive/BRIGOAI.xcarchive \
+            -exportPath build/ios/ipa \
+            -exportOptionsPlist /tmp/ExportOptions.plist \
+            2>&1 | tee /tmp/xcodebuild_logs/export.log
+          echo "IPA:"
+          ls -lh build/ios/ipa/
 
     artifacts:
       - build/ios/ipa/*.ipa
