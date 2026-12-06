@@ -122,37 +122,66 @@
       - name: Install CocoaPods dependencies
         script: cd ios && pod install --repo-update
 
-      - name: Fix RCTDependencyProvider.h (after pod install)
+      - name: Fix generated iOS headers (after pod install)
         script: |
           GENERATED_DIR="ios/build/generated/ios"
+          PODS_REACTCODEGEN="ios/Pods/Headers/Public/ReactCodegen"
+          mkdir -p "$PODS_REACTCODEGEN"
+
+          echo "=== Generated files ==="
+          ls "$GENERATED_DIR/" 2>/dev/null || echo "EMPTY"
+
+          echo ""
+          echo "=== RCTAppDependencyProvider.mm first 40 lines ==="
+          head -40 "$GENERATED_DIR/RCTAppDependencyProvider.mm" 2>/dev/null || echo "Not found"
+
+          # --- Fix 1: RCTDependencyProvider.h (relative import in .h file) ---
           TARGET="$GENERATED_DIR/RCTDependencyProvider.h"
-
-          echo "=== Searching Pods/Headers ==="
-          find ios/Pods/Headers -name "RCTDependencyProvider.h" 2>/dev/null | head -20
-
-          FOUND=$(find ios/Pods/Headers -name "RCTDependencyProvider.h" 2>/dev/null | head -1)
-          if [ -n "$FOUND" ]; then
-            cp "$FOUND" "$TARGET"
-            echo "OK: Copied from $FOUND"
-          else
-            echo "Not in Pods/Headers — searching node_modules..."
-            FOUND2=$(find node_modules/react-native -name "RCTDependencyProvider.h" 2>/dev/null | head -1)
-            if [ -n "$FOUND2" ]; then
-              cp "$FOUND2" "$TARGET"
-              echo "OK: Copied from $FOUND2"
+          if [ ! -f "$TARGET" ]; then
+            FOUND=$(find ios/Pods/Headers -name "RCTDependencyProvider.h" 2>/dev/null | head -1)
+            if [ -n "$FOUND" ]; then
+              cp "$FOUND" "$TARGET"
+              echo "OK: RCTDependencyProvider.h copied from Pods"
             else
-              echo "Not found — writing stub with moduleClassNamesToSkip"
-              mkdir -p "$GENERATED_DIR"
               printf '#pragma once\n#import <Foundation/Foundation.h>\n@protocol RCTDependencyProvider <NSObject>\n- (NSArray<NSString *> *)moduleClassNamesToSkip;\n@end\n' > "$TARGET"
-              echo "OK: Stub written"
+              echo "OK: RCTDependencyProvider.h stub created"
             fi
+          else
+            echo "OK: RCTDependencyProvider.h already present"
           fi
 
-          echo "=== File written ==="
-          cat "$TARGET"
+          # --- Fix 2: Copy ALL generated headers to ReactCodegen public headers ---
           echo ""
-          echo "=== RCTAppDependencyProvider.h first 30 lines ==="
-          head -30 "$GENERATED_DIR/RCTAppDependencyProvider.h" 2>/dev/null || echo "Not found"
+          echo "=== Copying generated headers to Pods/Headers/Public/ReactCodegen/ ==="
+          if ls "$GENERATED_DIR"/*.h 1>/dev/null 2>&1; then
+            for h in "$GENERATED_DIR"/*.h; do
+              fname=$(basename "$h")
+              cp "$h" "$PODS_REACTCODEGEN/$fname"
+              echo "Copied: $fname"
+            done
+          else
+            echo "No .h files in $GENERATED_DIR"
+          fi
+
+          # --- Fix 3: Scan ALL generated .mm and .h for missing <ReactCodegen/...> imports ---
+          echo ""
+          echo "=== Scanning generated files for <ReactCodegen/...> imports ==="
+          for srcfile in "$GENERATED_DIR"/*.mm "$GENERATED_DIR"/*.h; do
+            [ -f "$srcfile" ] || continue
+            grep -o '<ReactCodegen/[^>]*>' "$srcfile" 2>/dev/null | sed 's|<ReactCodegen/||;s|>||' | while read hfile; do
+              if [ ! -f "$PODS_REACTCODEGEN/$hfile" ]; then
+                echo "MISSING <ReactCodegen/$hfile> from $(basename $srcfile) -- creating stub"
+                printf '#pragma once\n#import <Foundation/Foundation.h>\n' > "$PODS_REACTCODEGEN/$hfile"
+                printf '#pragma once\n#import <Foundation/Foundation.h>\n' > "$GENERATED_DIR/$hfile"
+              else
+                echo "OK: <ReactCodegen/$hfile>"
+              fi
+            done
+          done
+
+          echo ""
+          echo "=== ReactCodegen public headers final list ==="
+          ls "$PODS_REACTCODEGEN/" 2>/dev/null
 
       - name: Set up code signing
         script: |
