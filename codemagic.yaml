@@ -143,13 +143,7 @@
             else
               echo "Not found — writing stub with moduleClassNamesToSkip"
               mkdir -p "$GENERATED_DIR"
-              cat > "$TARGET" << 'STUB'
-#pragma once
-#import <Foundation/Foundation.h>
-@protocol RCTDependencyProvider <NSObject>
-- (NSArray<NSString *> *)moduleClassNamesToSkip;
-@end
-STUB
+              printf '#pragma once\n#import <Foundation/Foundation.h>\n@protocol RCTDependencyProvider <NSObject>\n- (NSArray<NSString *> *)moduleClassNamesToSkip;\n@end\n' > "$TARGET"
               echo "OK: Stub written"
             fi
           fi
