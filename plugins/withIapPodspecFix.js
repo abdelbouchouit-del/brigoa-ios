@@ -181,6 +181,119 @@ module.exports = function withIapPodspecFix(config) {
         console.log('[withIapPodspecFix] ReactAppDependencyProvider already in Podfile');
       }
 
+      // --- Inject Ruby fix into Podfile — runs AFTER use_react_native! codegen during pod install ---
+      // use_react_native! wipes ios/build/generated/ios/ during pod install evaluation.
+      // Ruby code injected here runs immediately after use_react_native! returns, before CocoaPods
+      // analyzes dependencies — so the podspec exists when CocoaPods needs it.
+      const rnadpRubyMarker = '# __rnadp_podfile_fix__';
+      if (!podfile.includes(rnadpRubyMarker)) {
+        const rnPkgForRuby = JSON.parse(fs.readFileSync(path.join(projectRoot, 'node_modules', 'react-native', 'package.json'), 'utf8'));
+        const rnadpVer = rnPkgForRuby.version;
+
+        // Build file contents (use base64 in Ruby to avoid string escaping issues)
+        const hContent =
+          '/*\n * Copyright (c) Meta Platforms, Inc. and affiliates.\n' +
+          ' * This source code is licensed under the MIT license.\n */\n\n\n' +
+          '#import <Foundation/Foundation.h>\n\n' +
+          '#if __has_include(<React-RCTAppDelegate/RCTDependencyProvider.h>)\n' +
+          '#import <React-RCTAppDelegate/RCTDependencyProvider.h>\n' +
+          '#elif __has_include(<React_RCTAppDelegate/RCTDependencyProvider.h>)\n' +
+          '#import <React_RCTAppDelegate/RCTDependencyProvider.h>\n' +
+          '#else\n' +
+          '#import "RCTDependencyProvider.h"\n' +
+          '#endif\n\n' +
+          'NS_ASSUME_NONNULL_BEGIN\n\n' +
+          '@interface RCTAppDependencyProvider : NSObject <RCTDependencyProvider>\n\n' +
+          '@end\n\n' +
+          'NS_ASSUME_NONNULL_END\n';
+
+        const mmContent =
+          '/*\n * Copyright (c) Meta Platforms, Inc. and affiliates.\n' +
+          ' * This source code is licensed under the MIT license.\n */\n\n' +
+          '#import "RCTAppDependencyProvider.h"\n' +
+          '#import <ReactCodegen/RCTModulesConformingToProtocolsProvider.h>\n' +
+          '#import <ReactCodegen/RCTThirdPartyComponentsProvider.h>\n' +
+          '#import <ReactCodegen/RCTUnstableModulesRequiringMainQueueSetupProvider.h>\n' +
+          '#import <ReactCodegen/RCTModuleProviders.h>\n\n' +
+          '@implementation RCTAppDependencyProvider\n\n' +
+          '- (nonnull NSArray<NSString *> *)URLRequestHandlerClassNames {\n' +
+          '  return RCTModulesConformingToProtocolsProvider.URLRequestHandlerClassNames;\n}\n\n' +
+          '- (nonnull NSArray<NSString *> *)imageDataDecoderClassNames {\n' +
+          '  return RCTModulesConformingToProtocolsProvider.imageDataDecoderClassNames;\n}\n\n' +
+          '- (nonnull NSArray<NSString *> *)imageURLLoaderClassNames {\n' +
+          '  return RCTModulesConformingToProtocolsProvider.imageURLLoaderClassNames;\n}\n\n' +
+          '- (nonnull NSArray<NSString *> *)unstableModulesRequiringMainQueueSetup {\n' +
+          '  return RCTUnstableModulesRequiringMainQueueSetupProvider.modules;\n}\n\n' +
+          '- (nonnull NSDictionary<NSString *,Class<RCTComponentViewProtocol>> *)thirdPartyFabricComponents {\n' +
+          '  return RCTThirdPartyComponentsProvider.thirdPartyFabricComponents;\n}\n\n' +
+          '- (nonnull NSDictionary<NSString *, id<RCTModuleProvider>> *)moduleProviders {\n' +
+          '  return RCTModuleProviders.moduleProviders;\n}\n\n' +
+          '@end\n';
+
+        const psContent =
+          '# Copyright (c) Meta Platforms, Inc. and affiliates.\n' +
+          '# Licensed under the MIT license.\n\n' +
+          'version = "' + rnadpVer + '"\n' +
+          "source = { :git => 'https://github.com/facebook/react-native.git' }\n" +
+          "if version == '1000.0.0'\n" +
+          "  source[:commit] = `git rev-parse HEAD`.strip if system(\"git rev-parse --git-dir > /dev/null 2>&1\")\n" +
+          'else\n' +
+          '  source[:tag] = "v#{version}"\n' +
+          'end\n\n' +
+          'Pod::Spec.new do |s|\n' +
+          '  s.name                   = "ReactAppDependencyProvider"\n' +
+          '  s.version                = version\n' +
+          '  s.summary                = "The third party dependency provider for the app"\n' +
+          '  s.homepage               = "https://reactnative.dev/"\n' +
+          '  s.license                = "MIT"\n' +
+          '  s.author                 = "Meta Platforms, Inc. and its affiliates"\n' +
+          '  s.platforms              = min_supported_versions\n' +
+          '  s.source                 = source\n' +
+          '  s.source_files           = "**/RCTAppDependencyProvider.{h,mm}"\n\n' +
+          '  s.pod_target_xcconfig    = {\n' +
+          '    "CLANG_CXX_LANGUAGE_STANDARD" => rct_cxx_language_standard(),\n' +
+          '    "DEFINES_MODULE" => "YES"\n' +
+          '  }\n\n' +
+          '  s.dependency "ReactCodegen"\n' +
+          'end\n';
+
+        const hB64 = Buffer.from(hContent).toString('base64');
+        const mmB64 = Buffer.from(mmContent).toString('base64');
+        const psB64 = Buffer.from(psContent).toString('base64');
+
+        // Ruby code that runs DURING pod install Podfile evaluation, right after use_react_native!
+        const rubyFix =
+          '\n  ' + rnadpRubyMarker + '\n' +
+          '  # Recreates ReactAppDependencyProvider files after use_react_native! codegen wipes them.\n' +
+          '  begin\n' +
+          "    require 'fileutils'\n" +
+          "    require 'base64'\n" +
+          '    _d = File.expand_path(\'./build/generated/ios\', __dir__)\n' +
+          '    FileUtils.mkdir_p(_d)\n' +
+          '    unless File.exist?(File.join(_d, \'ReactAppDependencyProvider.podspec\'))\n' +
+          "      File.write(File.join(_d, 'RCTAppDependencyProvider.h'), Base64.decode64('" + hB64 + "'))\n" +
+          "      File.write(File.join(_d, 'RCTAppDependencyProvider.mm'), Base64.decode64('" + mmB64 + "'))\n" +
+          "      File.write(File.join(_d, 'ReactAppDependencyProvider.podspec'), Base64.decode64('" + psB64 + "'))\n" +
+          "      puts '[withIapPodspecFix] ReactAppDependencyProvider v" + rnadpVer + " created'\n" +
+          '    else\n' +
+          "      puts '[withIapPodspecFix] ReactAppDependencyProvider.podspec already present'\n" +
+          '    end\n' +
+          '  rescue => _rnadp_e\n' +
+          "    puts '[withIapPodspecFix] WARNING: ' + _rnadp_e.message\n" +
+          '  end\n';
+
+        // Inject right before post_install block (which is AFTER use_react_native! in the Podfile)
+        const postInstallPattern = /^  post_install do \|installer\|/m;
+        if (podfile.match(postInstallPattern)) {
+          podfile = podfile.replace(postInstallPattern, rubyFix + '\n  post_install do |installer|');
+          console.log('[withIapPodspecFix] Injected ReactAppDependencyProvider Ruby fix into Podfile');
+        } else {
+          console.log('[withIapPodspecFix] WARNING: post_install not found in Podfile — skipping Ruby injection');
+        }
+      } else {
+        console.log('[withIapPodspecFix] ReactAppDependencyProvider Ruby fix already in Podfile');
+      }
+
       fs.writeFileSync(podfilePath, podfile, 'utf8');
       return config;
     },
