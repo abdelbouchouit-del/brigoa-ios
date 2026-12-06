@@ -23,26 +23,42 @@ workflows:
       - name: Expo prebuild (clean)
         script: npx expo prebuild --clean --platform ios
 
-      - name: Patch Podfile — fix React-Core_privacy.bundle duplicate
+      - name: Patch Podfile — inject ALLOW_TARGET_PLATFORM_SPECIALIZATION inside post_install
         script: |
-          cat >> ios/Podfile << 'RUBY_EOF'
+          python3 - << 'PYEOF'
+          with open('ios/Podfile', 'r') as f:
+              content = f.read()
 
-          # Build 11 fix: Multiple commands produce React-Core_privacy.bundle (Xcode 15+/27)
-          post_install do |installer|
+          insertion = """
+            # Build 12 fix: Multiple commands produce React-Core_privacy.bundle (Xcode 15+/27)
             installer.pods_project.targets.each do |target|
               target.build_configurations.each do |config|
                 config.build_settings['ALLOW_TARGET_PLATFORM_SPECIALIZATION'] = 'YES'
               end
             end
-          end
-          RUBY_EOF
-          echo "OK: Podfile patched — ALLOW_TARGET_PLATFORM_SPECIALIZATION"
+          """
+
+          if 'ALLOW_TARGET_PLATFORM_SPECIALIZATION' not in content:
+              content = content.replace(
+                  'post_install do |installer|\n',
+                  'post_install do |installer|\n' + insertion,
+                  1
+              )
+              with open('ios/Podfile', 'w') as f:
+                  f.write(content)
+              print('OK: ALLOW_TARGET_PLATFORM_SPECIALIZATION injected inside post_install')
+          else:
+              print('OK: already present')
+          PYEOF
 
       - name: Verify Podfile Ruby fix injected
         script: |
           grep -q "__rnadp_podfile_fix__" ios/Podfile \
             && echo "OK: ReactAppDependencyProvider Ruby fix is in Podfile" \
             || (echo "ERROR: Ruby fix not found — config plugin failed to patch Podfile" && exit 1)
+          grep -q "ALLOW_TARGET_PLATFORM_SPECIALIZATION" ios/Podfile \
+            && echo "OK: ALLOW_TARGET_PLATFORM_SPECIALIZATION is in Podfile" \
+            || (echo "ERROR: Podfile patch failed" && exit 1)
 
       - name: Install CocoaPods dependencies
         script: cd ios && pod install --repo-update
