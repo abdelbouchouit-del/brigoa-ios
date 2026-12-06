@@ -23,6 +23,42 @@
       - name: Expo prebuild (clean)
         script: npx expo prebuild --clean --platform ios
 
+      - name: Patch RCTAppDependencyProvider.mm — strip new-arch methods (old arch build)
+        script: |
+          python3 - << 'PYEOF'
+          import re, os, sys
+
+          mmfile = 'ios/build/generated/ios/RCTAppDependencyProvider.mm'
+          if not os.path.exists(mmfile):
+              print('RCTAppDependencyProvider.mm not found — skipping')
+              sys.exit(0)
+
+          with open(mmfile, 'r') as f:
+              text = f.read()
+
+          print('=== Original ===')
+          print(text)
+
+          # Remove 3 new-arch-only imports
+          for name in ['RCTThirdPartyComponentsProvider', 'RCTUnstableModulesRequiringMainQueueSetupProvider', 'RCTModuleProviders']:
+              text = re.sub(r'#import <ReactCodegen/' + re.escape(name) + r'\.h>\n?', '', text)
+
+          # Remove thirdPartyFabricComponents method (needs RCTComponentViewProtocol — Fabric only)
+          text = re.sub(r'\n- \([^\n]+\)thirdPartyFabricComponents[^\n]*\{[^}]+\}', '', text, flags=re.DOTALL)
+
+          # Remove moduleProviders method (needs RCTModuleProvider — new arch only)
+          text = re.sub(r'\n- \([^\n]+\)moduleProviders[^\n]*\{[^}]+\}', '', text, flags=re.DOTALL)
+
+          # Replace unstableModulesRequiringMainQueueSetup with inline empty return
+          text = text.replace('return RCTUnstableModulesRequiringMainQueueSetupProvider.modules;', 'return @[];')
+
+          with open(mmfile, 'w') as f:
+              f.write(text)
+
+          print('=== Patched ===')
+          print(text)
+          PYEOF
+
       - name: Patch Podfile — fix deployment target + duplicate targets + ReactCodegen headers
         script: |
           python3 - << 'PYEOF'
