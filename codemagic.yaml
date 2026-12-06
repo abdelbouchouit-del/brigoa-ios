@@ -83,6 +83,13 @@ workflows:
           app-store-connect fetch-signing-files $BUNDLE_ID \
             --type IOS_APP_STORE \
             --create
+          # Build 16 fix: copy profiles to MobileDevice location that xcodebuild searches at build time
+          # (fetch-signing-files saves to ~/Library/Developer/Xcode/UserData/Provisioning Profiles/
+          #  but xcodebuild looks in ~/Library/MobileDevice/Provisioning Profiles/)
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles/
+          find ~/Library/Developer/Xcode/UserData/Provisioning\ Profiles/ \
+            -name "*.mobileprovision" \
+            -exec cp {} ~/Library/MobileDevice/Provisioning\ Profiles/ \; 2>/dev/null || true
           xcode-project use-profiles
           echo "--- Provisioning profiles ---"
           ls ~/Library/MobileDevice/Provisioning\ Profiles/ 2>/dev/null || echo "NONE"
