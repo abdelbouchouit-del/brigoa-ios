@@ -23,10 +23,10 @@
       - name: Expo prebuild (clean)
         script: npx expo prebuild --clean --platform ios
 
-      - name: Patch RCTAppDependencyProvider.mm — strip new-arch methods (old arch build)
+      - name: Overwrite RCTAppDependencyProvider.mm — old-arch compatible (no Fabric types)
         script: |
           python3 - << 'PYEOF'
-          import re, os, sys
+          import os, sys
 
           mmfile = 'ios/build/generated/ios/RCTAppDependencyProvider.mm'
           if not os.path.exists(mmfile):
@@ -34,29 +34,43 @@
               sys.exit(0)
 
           with open(mmfile, 'r') as f:
-              text = f.read()
+              original = f.read()
+          print('=== Original (before overwrite) ===')
+          print(original)
 
-          print('=== Original ===')
-          print(text)
-
-          # Remove 3 new-arch-only imports
-          for name in ['RCTThirdPartyComponentsProvider', 'RCTUnstableModulesRequiringMainQueueSetupProvider', 'RCTModuleProviders']:
-              text = re.sub(r'#import <ReactCodegen/' + re.escape(name) + r'\.h>\n?', '', text)
-
-          # Remove thirdPartyFabricComponents method (needs RCTComponentViewProtocol — Fabric only)
-          text = re.sub(r'\n- \([^\n]+\)thirdPartyFabricComponents[^\n]*\{[^}]+\}', '', text, flags=re.DOTALL)
-
-          # Remove moduleProviders method (needs RCTModuleProvider — new arch only)
-          text = re.sub(r'\n- \([^\n]+\)moduleProviders[^\n]*\{[^}]+\}', '', text, flags=re.DOTALL)
-
-          # Replace unstableModulesRequiringMainQueueSetup with inline empty return
-          text = text.replace('return RCTUnstableModulesRequiringMainQueueSetupProvider.modules;', 'return @[];')
+          known_good = (
+              "// Copyright (c) Meta Platforms, Inc. and affiliates.\n"
+              "// This source code is licensed under the MIT license.\n"
+              "\n"
+              "#import \"RCTAppDependencyProvider.h\"\n"
+              "#import <ReactCodegen/RCTModulesConformingToProtocolsProvider.h>\n"
+              "\n"
+              "@implementation RCTAppDependencyProvider\n"
+              "\n"
+              "- (nonnull NSArray<NSString *> *)URLRequestHandlerClassNames {\n"
+              "  return RCTModulesConformingToProtocolsProvider.URLRequestHandlerClassNames;\n"
+              "}\n"
+              "\n"
+              "- (nonnull NSArray<NSString *> *)imageDataDecoderClassNames {\n"
+              "  return RCTModulesConformingToProtocolsProvider.imageDataDecoderClassNames;\n"
+              "}\n"
+              "\n"
+              "- (nonnull NSArray<NSString *> *)imageURLLoaderClassNames {\n"
+              "  return RCTModulesConformingToProtocolsProvider.imageURLLoaderClassNames;\n"
+              "}\n"
+              "\n"
+              "- (nonnull NSArray<NSString *> *)unstableModulesRequiringMainQueueSetup {\n"
+              "  return @[];\n"
+              "}\n"
+              "\n"
+              "@end\n"
+          )
 
           with open(mmfile, 'w') as f:
-              f.write(text)
-
-          print('=== Patched ===')
-          print(text)
+              f.write(known_good)
+          print('=== Written (new content) ===')
+          print(known_good)
+          print('OK: RCTAppDependencyProvider.mm overwritten — no Fabric types')
           PYEOF
 
       - name: Patch Podfile — fix deployment target + duplicate targets + ReactCodegen headers
