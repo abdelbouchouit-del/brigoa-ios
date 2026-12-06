@@ -1,6 +1,6 @@
-workflows:
+﻿workflows:
   ios-production:
-    name: BRI GO AI — iOS Production & TestFlight
+    name: BRI GO AI â€” iOS Production & TestFlight
     instance_type: mac_mini_m2
     max_build_duration: 120
 
@@ -23,7 +23,7 @@ workflows:
       - name: Expo prebuild (clean)
         script: npx expo prebuild --clean --platform ios
 
-      - name: Patch Podfile — fix deployment target + remove duplicate targets
+      - name: Patch Podfile â€” fix deployment target + remove duplicate targets
         script: |
           python3 - << 'PYEOF'
           with open('ios/Podfile', 'r') as f:
@@ -93,9 +93,23 @@ workflows:
       - name: Set up code signing
         script: |
           keychain initialize
-          # Build 15 fix: generate RSA private key on the fly (CERTIFICATE_PRIVATE_KEY required)
-          # then use the non-deprecated command `certificates create`
-          export CERTIFICATE_PRIVATE_KEY=$(openssl genrsa 2048 2>/dev/null)
+          # Revoke ALL existing iOS Distribution certs before creating a new one.
+          # Prevents Apple 409 error. CERTIFICATE_PRIVATE_KEY must be a STABLE key
+          # stored in the code_signing env group (never re-generate it each build).
+          app-store-connect certificates list --type IOS_DISTRIBUTION --json > /tmp/certs.json 2>/dev/null || echo '{"data":[]}' > /tmp/certs.json
+          python3 -c "
+          import json, subprocess
+          try:
+            raw = json.load(open('/tmp/certs.json'))
+            items = raw.get('data', raw) if isinstance(raw, dict) else raw
+            for c in (items if isinstance(items, list) else []):
+              cid = c.get('id','')
+              if cid:
+                print('Revoking cert:', cid)
+                subprocess.run(['app-store-connect','certificates','revoke', cid], check=False)
+          except Exception as e:
+            print('cert cleanup (non-fatal):', e)
+          "
           app-store-connect certificates create \
             --type IOS_DISTRIBUTION \
             --save
@@ -103,13 +117,6 @@ workflows:
           app-store-connect fetch-signing-files $BUNDLE_ID \
             --type IOS_APP_STORE \
             --create
-          # Build 16 fix: copy profiles to MobileDevice location that xcodebuild searches at build time
-          # (fetch-signing-files saves to ~/Library/Developer/Xcode/UserData/Provisioning Profiles/
-          #  but xcodebuild looks in ~/Library/MobileDevice/Provisioning Profiles/)
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles/
-          find ~/Library/Developer/Xcode/UserData/Provisioning\ Profiles/ \
-            -name "*.mobileprovision" \
-            -exec cp {} ~/Library/MobileDevice/Provisioning\ Profiles/ \; 2>/dev/null || true
           xcode-project use-profiles
           echo "--- Provisioning profiles ---"
           ls ~/Library/MobileDevice/Provisioning\ Profiles/ 2>/dev/null || echo "NONE"
