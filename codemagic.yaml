@@ -73,13 +73,20 @@ workflows:
       - name: Set up code signing
         script: |
           keychain initialize
+          # Build 14 fix: generate a fresh Distribution cert + private key on the build machine
+          # (fetch-signing-files alone fails with "Cannot save Signing Certificates without private key")
+          app-store-connect create-certificate \
+            --type IOS_DISTRIBUTION \
+            --save
+          keychain add-certificates
           app-store-connect fetch-signing-files $BUNDLE_ID \
             --type IOS_APP_STORE \
             --create
-          keychain add-certificates
           xcode-project use-profiles
-          echo "--- Provisioning profiles installed ---"
-          ls ~/Library/MobileDevice/Provisioning\ Profiles/ | head -10
+          echo "--- Provisioning profiles ---"
+          ls ~/Library/MobileDevice/Provisioning\ Profiles/ 2>/dev/null || echo "NONE"
+          echo "--- Code signing identities ---"
+          security find-identity -v -p codesigning | head -5
 
       - name: Build IPA for distribution
         script: |
