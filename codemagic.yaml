@@ -93,9 +93,19 @@
       - name: Set up code signing
         script: |
           keychain initialize
-          # Revoke ALL existing iOS Distribution certs before creating a new one.
-          # Prevents Apple 409 error. CERTIFICATE_PRIVATE_KEY must be a STABLE key
-          # stored in the code_signing env group (never re-generate it each build).
+
+          # Verify CERTIFICATE_PRIVATE_KEY is set
+          echo "KEY present: ${CERTIFICATE_PRIVATE_KEY:+YES (len=${#CERTIFICATE_PRIVATE_KEY})}"
+          [ -z "$CERTIFICATE_PRIVATE_KEY" ] && echo "ERROR: CERTIFICATE_PRIVATE_KEY empty" && exit 1
+
+          # Convert PKCS#8 -> PKCS#1 RSA format (macOS LibreSSL / codemagic-cli-tools requires PKCS#1)
+          # Key generated on Windows OpenSSL 3.x outputs PKCS#8 (BEGIN PRIVATE KEY)
+          # Key generated on macOS LibreSSL outputs PKCS#1 (BEGIN RSA PRIVATE KEY)
+          export CERTIFICATE_PRIVATE_KEY=$(echo "${CERTIFICATE_PRIVATE_KEY}" | openssl rsa 2>/dev/null)
+          echo "KEY header: $(echo "$CERTIFICATE_PRIVATE_KEY" | head -1)"
+
+          # Delete ALL existing iOS Distribution certs to avoid Apple 409 limit
+          # NOTE: the correct subcommand is 'delete', NOT 'revoke'
           app-store-connect certificates list --type IOS_DISTRIBUTION --json > /tmp/certs.json 2>/dev/null || echo '{"data":[]}' > /tmp/certs.json
           python3 -c "
           import json, subprocess
@@ -105,11 +115,12 @@
             for c in (items if isinstance(items, list) else []):
               cid = c.get('id','')
               if cid:
-                print('Revoking cert:', cid)
-                subprocess.run(['app-store-connect','certificates','revoke', cid], check=False)
+                print('Deleting cert:', cid)
+                subprocess.run(['app-store-connect','certificates','delete', cid], check=False)
           except Exception as e:
             print('cert cleanup (non-fatal):', e)
           "
+
           app-store-connect certificates create \
             --type IOS_DISTRIBUTION \
             --save
@@ -118,8 +129,6 @@
             --type IOS_APP_STORE \
             --create
           xcode-project use-profiles
-          echo "--- Provisioning profiles ---"
-          ls ~/Library/MobileDevice/Provisioning\ Profiles/ 2>/dev/null || echo "NONE"
           echo "--- Code signing identities ---"
           security find-identity -v -p codesigning | head -5
 
