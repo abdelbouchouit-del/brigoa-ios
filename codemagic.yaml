@@ -273,6 +273,80 @@
           echo "=== ReactCodegen public headers final list ==="
           ls "$PODS_REACTCODEGEN/" 2>/dev/null
 
+      - name: Patch EXAppDelegateWrapper.h — fix RCTReactNativeFactoryDelegate (after pod install)
+        script: |
+          python3 - << 'PYEOF'
+          import sys, os
+
+          # Dynamically find RCTReactNativeFactory.h to get the correct import path
+          found_factory = None
+          for root, dirs, files in os.walk('ios/Pods/Headers'):
+              for f in files:
+                  if f == 'RCTReactNativeFactory.h':
+                      found_factory = os.path.join(root, f)
+                      break
+              if found_factory:
+                  break
+
+          if not found_factory:
+              print('RCTReactNativeFactory.h not found in ios/Pods/Headers — skipping')
+              sys.exit(0)
+          print(f'Found factory header: {found_factory}')
+
+          # Build the import path relative to Headers/Public
+          try:
+              rel = os.path.relpath(found_factory, 'ios/Pods/Headers/Public')
+              import_line = f'#import <{rel}>'
+          except Exception:
+              import_line = '#import <React-RCTAppDelegate/RCTReactNativeFactory.h>'
+          print(f'Import line: {import_line}')
+
+          # Find EXAppDelegateWrapper.h
+          wrapper = None
+          for root, dirs, files in os.walk('ios/Pods/Headers'):
+              for f in files:
+                  if f == 'EXAppDelegateWrapper.h':
+                      wrapper = os.path.join(root, f)
+                      break
+              if wrapper:
+                  break
+
+          if not wrapper:
+              print('EXAppDelegateWrapper.h not found — skipping')
+              sys.exit(0)
+          print(f'Patching: {wrapper}')
+
+          with open(wrapper, 'r') as f:
+              content = f.read()
+          lines = content.split('\n')
+
+          if 'RCTReactNativeFactoryDelegate' not in content:
+              print('RCTReactNativeFactoryDelegate not in file — no patch needed')
+              sys.exit(0)
+
+          if 'RCTReactNativeFactory' in content:
+              print('RCTReactNativeFactory already in file — no patch needed')
+              sys.exit(0)
+
+          print('=== Lines 10-20 (before patch) ===')
+          for i, l in enumerate(lines[9:20], 10):
+              print(f'{i}: {l}')
+
+          last_import = -1
+          for i, l in enumerate(lines):
+              if l.strip().startswith('#import') or l.strip().startswith('#include'):
+                  last_import = i
+
+          if last_import >= 0:
+              lines.insert(last_import + 1, import_line)
+          else:
+              lines.insert(0, import_line)
+
+          with open(wrapper, 'w') as f:
+              f.write('\n'.join(lines))
+          print(f'OK: EXAppDelegateWrapper.h patched — {import_line} added')
+          PYEOF
+
       - name: Overwrite RCTAppDependencyProvider.mm — old-arch (AFTER pod install)
         script: |
           python3 - << 'PYEOF'
