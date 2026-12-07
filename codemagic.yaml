@@ -166,13 +166,13 @@
               installer.pods_project.targets.each do |target|
                 if target.name == 'Expo'
                   target.build_configurations.each do |config|
-                    config.build_settings['EXCLUDED_SOURCE_FILE_NAMES'] = '$(inherited) ExpoReactNativeFactoryDelegate.swift'
+                    config.build_settings['EXCLUDED_SOURCE_FILE_NAMES'] = '$(inherited) ExpoReactNativeFactoryDelegate.swift ExpoAppDelegate.swift'
                   end
                 end
               end
-              puts "[patch] Expo: ExpoReactNativeFactoryDelegate.swift excluded (old-arch — RCTDefaultReactNativeFactoryDelegate not in old-arch)"
+              puts "[patch] Expo: ExpoReactNativeFactoryDelegate.swift + ExpoAppDelegate.swift excluded (old-arch — RCTDefaultReactNativeFactoryDelegate/RCTReactNativeFactory not in old-arch)"
             rescue => e
-              puts "[patch] ExpoReactNativeFactoryDelegate exclusion warning: " + e.message
+              puts "[patch] Expo Swift exclusion warning: " + e.message
             end
           '''
           marker = 'post_install do |installer|\n'
@@ -188,9 +188,9 @@
 
           if 'ExpoReactNativeFactoryDelegate.swift' not in content:
               content = content.replace(marker, marker + expo_factory_delegate_fix, 1)
-              print('OK: ExpoReactNativeFactoryDelegate exclusion fix injected')
+              print('OK: Expo Swift old-arch exclusion fix injected')
           else:
-              print('OK: ExpoReactNativeFactoryDelegate exclusion fix already present')
+              print('OK: Expo Swift old-arch exclusion fix already present')
 
           if 'remove_from_project' not in content:
               content = content.replace(marker, marker + dedup_ruby, 1)
