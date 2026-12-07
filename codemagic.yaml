@@ -151,6 +151,15 @@
             end
           '''
 
+          swift_explicit_modules_fix = '''
+            installer.pods_project.targets.each do |target|
+              target.build_configurations.each do |config|
+                config.build_settings['SWIFT_ENABLE_EXPLICIT_MODULES'] = 'NO'
+              end
+            end
+            puts "[patch] SWIFT_ENABLE_EXPLICIT_MODULES disabled for all pods targets (Xcode 16+ Clang dep-scan fix)"
+          '''
+
           marker = 'post_install do |installer|\n'
           if marker not in content:
               print('ERROR: post_install block not found in Podfile')
@@ -180,6 +189,12 @@
           else:
               print('OK: ReactCodegen header fix already present')
 
+          if 'SWIFT_ENABLE_EXPLICIT_MODULES' not in content:
+              content = content.replace(marker, marker + swift_explicit_modules_fix, 1)
+              print('OK: SWIFT_ENABLE_EXPLICIT_MODULES fix injected')
+          else:
+              print('OK: SWIFT_ENABLE_EXPLICIT_MODULES fix already present')
+
           with open('ios/Podfile', 'w') as f:
               f.write(content)
           PYEOF
@@ -198,6 +213,9 @@
           grep -q "ExpoViewShadowNode" ios/Podfile \
             && echo "OK: ExpoViewShadowNode exclusion fix present" \
             || (echo "ERROR: ExpoViewShadowNode exclusion fix missing" && exit 1)
+          grep -q "SWIFT_ENABLE_EXPLICIT_MODULES" ios/Podfile \
+            && echo "OK: SWIFT_ENABLE_EXPLICIT_MODULES fix present" \
+            || (echo "ERROR: SWIFT_ENABLE_EXPLICIT_MODULES fix missing" && exit 1)
 
       - name: Install CocoaPods dependencies
         script: cd ios && pod install --repo-update
