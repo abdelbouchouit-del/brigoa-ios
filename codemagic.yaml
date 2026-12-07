@@ -332,7 +332,7 @@
           content = re.sub(r'\b(ExpoReactNativeFactoryDelegate|RCTDefaultReactNativeFactoryDelegate)\s*,\s*', '', content)
 
           # 2. Remove lines/blocks that reference new-arch-only types
-          new_arch_tokens = ['RCTReactNativeFactory', 'ExpoReactNativeFactory', 'RCTReleaseLevel', 'RCTDefaultReactNativeFactoryDelegate', 'ExpoReactNativeFactoryDelegate']
+          new_arch_tokens = ['RCTReactNativeFactory', 'ExpoReactNativeFactory', 'RCTReleaseLevel', 'RCTDefaultReactNativeFactoryDelegate', 'ExpoReactNativeFactoryDelegate', 'ReactNativeFactoryProvider', 'self.factory']
           lines = content.split('\n')
           result_lines = []
           skip_braces = 0
