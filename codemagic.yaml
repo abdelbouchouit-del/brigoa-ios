@@ -331,8 +331,13 @@
           content = re.sub(r',\s*(ExpoReactNativeFactoryDelegate|RCTDefaultReactNativeFactoryDelegate)\b', '', content)
           content = re.sub(r'\b(ExpoReactNativeFactoryDelegate|RCTDefaultReactNativeFactoryDelegate)\s*,\s*', '', content)
 
-          # 2. Remove lines/blocks that reference new-arch-only types
-          new_arch_tokens = ['RCTReactNativeFactory', 'ExpoReactNativeFactory', 'RCTReleaseLevel', 'RCTDefaultReactNativeFactoryDelegate', 'ExpoReactNativeFactoryDelegate', 'ReactNativeFactoryProvider', 'self.factory']
+          # 2a. Remove ReactNativeFactoryProvider from class conformance list (regex — cannot delete the whole line!)
+          content = re.sub(r',\s*ReactNativeFactoryProvider\b', '', content)
+          content = re.sub(r'\bReactNativeFactoryProvider\s*,\s*', '', content)
+          content = re.sub(r'\bReactNativeFactoryProvider\b', '', content)
+
+          # 2b. Remove lines/blocks that reference new-arch-only types
+          new_arch_tokens = ['RCTReactNativeFactory', 'ExpoReactNativeFactory', 'RCTReleaseLevel', 'RCTDefaultReactNativeFactoryDelegate', 'ExpoReactNativeFactoryDelegate', 'self.factory']
           lines = content.split('\n')
           result_lines = []
           skip_braces = 0
