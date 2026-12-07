@@ -51,26 +51,28 @@
           print('=== AppDelegate.swift (original, first 1500 chars) ===')
           print(original[:1500])
 
-          clean_content = '''import ExpoModulesCore
-
-@UIApplicationMain
-class AppDelegate: ExpoAppDelegate {
-  override func application(
-    _ application: UIApplication,
-    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
-  ) -> Bool {
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
-  }
-
-  func bundleURL() -> URL! {
-    #if DEBUG
-      return RCTBundleURLProvider.sharedSettings().jsBundleURL(forBundleRoot: "index")
-    #else
-      return Bundle.main.url(forResource: "main", withExtension: "jsbundle")
-    #endif
-  }
-}
-'''
+          lines = [
+              'import ExpoModulesCore',
+              '',
+              '@UIApplicationMain',
+              'class AppDelegate: ExpoAppDelegate {',
+              '  override func application(',
+              '    _ application: UIApplication,',
+              '    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil',
+              '  ) -> Bool {',
+              '    return super.application(application, didFinishLaunchingWithOptions: launchOptions)',
+              '  }',
+              '',
+              '  func bundleURL() -> URL! {',
+              '    #if DEBUG',
+              '      return RCTBundleURLProvider.sharedSettings().jsBundleURL(forBundleRoot: "index")',
+              '    #else',
+              '      return Bundle.main.url(forResource: "main", withExtension: "jsbundle")',
+              '    #endif',
+              '  }',
+              '}',
+          ]
+          clean_content = '\n'.join(lines) + '\n'
 
           with open(filepath, 'w') as f:
               f.write(clean_content)
