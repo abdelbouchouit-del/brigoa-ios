@@ -273,6 +273,68 @@
           echo "=== ReactCodegen public headers final list ==="
           ls "$PODS_REACTCODEGEN/" 2>/dev/null
 
+
+      - name: Patch ReactCodegen module map — ObjC-only headers (old-arch fix)
+        script: |
+          python3 - << 'PYEOF2'
+          import os, glob
+
+          RCDIR = 'ios/Pods/Headers/Public/ReactCodegen'
+          mm_paths = (
+              glob.glob(RCDIR + '/*.modulemap') +
+              glob.glob('ios/Pods/ReactCodegen/**/*.modulemap', recursive=True) +
+              glob.glob('ios/Pods/Headers/**/*ReactCodegen*.modulemap', recursive=True)
+          )
+          seen = set()
+          unique_mm = []
+          for p in mm_paths:
+              rp = os.path.realpath(p)
+              if rp not in seen:
+                  seen.add(rp)
+                  unique_mm.append(p)
+
+          print("Module maps found: " + str(unique_mm))
+          if os.path.isdir(RCDIR):
+              print("Headers in " + RCDIR + ": " + str(sorted(os.listdir(RCDIR))))
+
+          safe = [
+              'RCTModulesConformingToProtocolsProvider.h',
+              'RCTThirdPartyComponentsProvider.h',
+              'RCTUnstableModulesRequiringMainQueueSetupProvider.h',
+              'RCTModuleProviders.h',
+              'RCTDependencyProvider.h',
+          ]
+          existing_safe = [h for h in safe if os.path.exists(RCDIR + '/' + h)]
+          print("Existing safe headers: " + str(existing_safe))
+
+          header_lines = "\n".join(['  header "' + h + '"' for h in existing_safe])
+          new_mm = "framework module ReactCodegen {\n" + header_lines + "\n  export *\n}\n"
+
+          written = 0
+          for p in unique_mm:
+              try:
+                  with open(p, 'w') as f:
+                      f.write(new_mm)
+                  print("OK rewritten: " + p)
+                  written += 1
+              except Exception as e:
+                  print("Error " + p + ": " + str(e))
+
+          if written == 0:
+              fallback = RCDIR + '/ReactCodegen.modulemap'
+              try:
+                  os.makedirs(RCDIR, exist_ok=True)
+                  with open(fallback, 'w') as f:
+                      f.write(new_mm)
+                  print("OK created fallback: " + fallback)
+                  written += 1
+              except Exception as e:
+                  print("Error fallback: " + str(e))
+
+          print("Total module maps written: " + str(written))
+          if written == 0:
+              print("WARNING: No ReactCodegen module map written")
+          PYEOF2
       - name: Patch EXAppDelegateWrapper.h — remove RCTReactNativeFactoryDelegate (old-arch fix)
         script: |
           python3 - << 'PYEOF'
@@ -384,6 +446,37 @@
           print('OK: RCTAppDependencyProvider.mm overwritten after pod install')
           PYEOF
 
+
+      - name: Patch RCTAppDependencyProvider.h — old-arch (remove C++ ReactCodegen imports)
+        script: |
+          python3 - << 'PYEOF2'
+          import os
+
+          old_arch_h = "#pragma once\n#import <Foundation/Foundation.h>\n\nNS_ASSUME_NONNULL_BEGIN\n\n@interface RCTAppDependencyProvider : NSObject\n- (nonnull NSArray<NSString *> *)URLRequestHandlerClassNames;\n- (nonnull NSArray<NSString *> *)imageDataDecoderClassNames;\n- (nonnull NSArray<NSString *> *)imageURLLoaderClassNames;\n- (nonnull NSArray<NSString *> *)unstableModulesRequiringMainQueueSetup;\n@end\n\nNS_ASSUME_NONNULL_END\n"
+
+          patched = 0
+          for root, dirs, files in os.walk('ios/Pods/Headers'):
+              for fname in files:
+                  if fname == 'RCTAppDependencyProvider.h':
+                      filepath = os.path.join(root, fname)
+                      try:
+                          with open(filepath, 'r') as f:
+                              c = f.read()
+                          if ('ReactCodegen' in c or 'RCTThirdParty' in c or
+                                  'RCTComponent' in c or 'RCTModules' in c):
+                              with open(filepath, 'w') as f:
+                                  f.write(old_arch_h)
+                              print("OK patched: " + filepath)
+                              patched += 1
+                          else:
+                              print("Skip (no new-arch refs): " + filepath)
+                      except Exception as e:
+                          print("Error " + filepath + ": " + str(e))
+
+          print("Total patched: " + str(patched))
+          if patched == 0:
+              print("WARNING: No new-arch RCTAppDependencyProvider.h found to patch")
+          PYEOF2
       - name: Set up code signing
         script: |
           keychain initialize
