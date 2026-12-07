@@ -160,6 +160,21 @@
             puts "[patch] SWIFT_ENABLE_EXPLICIT_MODULES disabled for all pods targets (Xcode 16+ Clang dep-scan fix)"
           '''
 
+
+          expo_factory_delegate_fix = '''
+            begin
+              installer.pods_project.targets.each do |target|
+                if target.name == 'Expo'
+                  target.build_configurations.each do |config|
+                    config.build_settings['EXCLUDED_SOURCE_FILE_NAMES'] = '$(inherited) ExpoReactNativeFactoryDelegate.swift'
+                  end
+                end
+              end
+              puts "[patch] Expo: ExpoReactNativeFactoryDelegate.swift excluded (old-arch — RCTDefaultReactNativeFactoryDelegate not in old-arch)"
+            rescue => e
+              puts "[patch] ExpoReactNativeFactoryDelegate exclusion warning: " + e.message
+            end
+          '''
           marker = 'post_install do |installer|\n'
           if marker not in content:
               print('ERROR: post_install block not found in Podfile')
@@ -170,6 +185,12 @@
               print('OK: ExpoViewShadowNode exclusion fix injected')
           else:
               print('OK: ExpoViewShadowNode exclusion fix already present')
+
+          if 'ExpoReactNativeFactoryDelegate.swift' not in content:
+              content = content.replace(marker, marker + expo_factory_delegate_fix, 1)
+              print('OK: ExpoReactNativeFactoryDelegate exclusion fix injected')
+          else:
+              print('OK: ExpoReactNativeFactoryDelegate exclusion fix already present')
 
           if 'remove_from_project' not in content:
               content = content.replace(marker, marker + dedup_ruby, 1)
