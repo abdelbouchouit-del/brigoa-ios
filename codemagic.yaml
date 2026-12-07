@@ -222,6 +222,39 @@
           fi
 
           echo ""
+          echo "=== Updating ReactCodegen modulemap with copied headers ==="
+          python3 - << 'PYEOF'
+          import re, os
+          pods_dir = 'ios/Pods/Headers/Public/ReactCodegen'
+          mmap_path = pods_dir + '/ReactCodegen.modulemap'
+          if not os.path.exists(mmap_path):
+              print('No ReactCodegen.modulemap at ' + mmap_path + ' — skipping modulemap update')
+              exit(0)
+          with open(mmap_path) as f:
+              content = f.read()
+          print('Modulemap content before update:')
+          print(content[:800])
+          existing = set(re.findall(r'header\s+"([^"]+)"', content))
+          new_hdrs = []
+          for fn in sorted(os.listdir(pods_dir)):
+              if fn.endswith('.h') and fn not in existing:
+                  new_hdrs.append('  header "' + fn + '"')
+          if new_hdrs:
+              idx = content.rfind('}')
+              if idx != -1:
+                  content = content[:idx] + '\n'.join(new_hdrs) + '\n' + content[idx:]
+                  with open(mmap_path, 'w') as f:
+                      f.write(content)
+                  print('OK: Added ' + str(len(new_hdrs)) + ' headers to ReactCodegen modulemap')
+                  for h in new_hdrs:
+                      print('  + ' + h.strip())
+              else:
+                  print('WARNING: No closing brace in modulemap — cannot update')
+          else:
+              print('OK: All headers already in modulemap (or modulemap uses different format)')
+          PYEOF
+
+          echo ""
           echo "=== ReactCodegen public headers final list ==="
           ls "$PODS_REACTCODEGEN/" 2>/dev/null
 
