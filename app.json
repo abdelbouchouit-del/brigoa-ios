@@ -1,6 +1,6 @@
 {
   "expo": {
-    "newArchEnabled": false,
+    "newArchEnabled": true,
     "name": "BRI GO AI",
     "slug": "brigoa-ai",
     "version": "1.0.0",

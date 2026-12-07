@@ -23,70 +23,7 @@
       - name: Expo prebuild (clean)
         script: npx expo prebuild --clean --platform ios
 
-      - name: Overwrite AppDelegate.swift — old-arch (replace generated new-arch file entirely)
-        script: |
-          python3 - << 'PYEOF'
-          import sys, glob
-
-          candidates = glob.glob('ios/*/AppDelegate.swift')
-          if not candidates:
-              print('AppDelegate.swift not found in ios/ — skipping')
-              sys.exit(0)
-
-          filepath = candidates[0]
-          print(f'Found: {filepath}')
-
-          with open(filepath, 'r') as f:
-              original = f.read()
-
-          new_arch_tokens = [
-              'ExpoReactNativeFactoryDelegate', 'RCTReactNativeFactory',
-              'ExpoReactNativeFactory', 'ReactNativeFactoryProvider',
-              'bindReactNativeFactory', 'dependencyProvider',
-          ]
-          if not any(t in original for t in new_arch_tokens):
-              print('OK: AppDelegate.swift has no new-arch types — no overwrite needed')
-              sys.exit(0)
-
-          print('=== AppDelegate.swift (original, first 1500 chars) ===')
-          print(original[:1500])
-
-          lines = [
-              'import UIKit',
-              'import React',
-              'import React_RCTAppDelegate',
-              '',
-              '@UIApplicationMain',
-              'class AppDelegate: RCTAppDelegate {',
-              '  override func application(',
-              '    _ application: UIApplication,',
-              '    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil',
-              '  ) -> Bool {',
-              '    self.moduleName = "BRI GO AI"',
-              '    self.initialProps = [:]',
-              '    return super.application(application, didFinishLaunchingWithOptions: launchOptions)',
-              '  }',
-              '',
-              '  override func bundleURL() -> URL? {',
-              '    #if DEBUG',
-              '      return RCTBundleURLProvider.sharedSettings().jsBundleURL(forBundleRoot: "index")',
-              '    #else',
-              '      return Bundle.main.url(forResource: "main", withExtension: "jsbundle")',
-              '    #endif',
-              '  }',
-              '}',
-          ]
-          clean_content = '\n'.join(lines) + '\n'
-
-          with open(filepath, 'w') as f:
-              f.write(clean_content)
-
-          print('OK: AppDelegate.swift overwritten with clean old-arch version')
-          print('=== AppDelegate.swift (new content) ===')
-          print(clean_content)
-          PYEOF
-
-      - name: Patch EXJSIConversions — createFromUtf16 compat (old-arch JSI)
+      - name: Patch EXJSIConversions — createFromUtf16 compat
         script: |
           python3 - << 'PYEOF'
           import sys
@@ -102,11 +39,6 @@
               print('OK: createFromUtf16 not present — no patch needed')
               sys.exit(0)
 
-          print('=== Lines 35-45 (before patch) ===')
-          for i, l in enumerate(lines[34:45], 35):
-              print(f'{i}: {l}', end='')
-
-          # Replace createFromUtf16(runtime, char16_t*, len) with createFromUtf8 equivalent
           replacement = '  return jsi::String::createFromUtf8(runtime, (const uint8_t *)[value UTF8String], [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);\n'
           result = []
           in_call = False
@@ -133,13 +65,6 @@
           with open(filepath, 'w') as f:
               f.writelines(result)
           print('OK: EXJSIConversions.mm patched — createFromUtf16 removed')
-
-          with open(filepath, 'r') as f:
-              verify = f.read()
-          if 'createFromUtf16' in verify:
-              print('ERROR: createFromUtf16 still present!')
-              sys.exit(1)
-          print('OK: Verified — no more createFromUtf16')
           PYEOF
 
       - name: Patch Podfile — fix deployment target + duplicate targets + ReactCodegen headers
@@ -199,21 +124,6 @@
             end
           '''
 
-          expo_shadownode_fix = '''
-            begin
-              installer.pods_project.targets.each do |target|
-                if target.name == 'ExpoModulesCore'
-                  target.build_configurations.each do |config|
-                    config.build_settings['EXCLUDED_SOURCE_FILE_NAMES'] = '$(inherited) ExpoView*.cpp EXJSIInstaller.mm'
-                  end
-                end
-              end
-              puts "[patch] ExpoModulesCore: ExpoViewShadowNode.cpp excluded (old-arch build)"
-            rescue => e
-              puts "[patch] ExpoViewShadowNode exclusion warning: " + e.message
-            end
-          '''
-
           swift_explicit_modules_fix = '''
             installer.pods_project.targets.each do |target|
               target.build_configurations.each do |config|
@@ -223,37 +133,10 @@
             puts "[patch] SWIFT_ENABLE_EXPLICIT_MODULES disabled for all pods targets (Xcode 16+ Clang dep-scan fix)"
           '''
 
-
-          expo_factory_delegate_fix = '''
-            begin
-              installer.pods_project.targets.each do |target|
-                if target.name == 'Expo'
-                  target.build_configurations.each do |config|
-                    config.build_settings['EXCLUDED_SOURCE_FILE_NAMES'] = '$(inherited) ExpoReactNativeFactoryDelegate.swift ExpoReactNativeFactory.swift'
-                  end
-                end
-              end
-              puts "[patch] Expo: 2 new-arch Swift files excluded (ExpoAppDelegate.swift kept — patched separately; RCTDefaultReactNativeFactoryDelegate/RCTReleaseLevel excluded)"
-            rescue => e
-              puts "[patch] Expo Swift exclusion warning: " + e.message
-            end
-          '''
           marker = 'post_install do |installer|\n'
           if marker not in content:
               print('ERROR: post_install block not found in Podfile')
               import sys; sys.exit(1)
-
-          if 'ExpoViewShadowNode' not in content:
-              content = content.replace(marker, marker + expo_shadownode_fix, 1)
-              print('OK: ExpoViewShadowNode exclusion fix injected')
-          else:
-              print('OK: ExpoViewShadowNode exclusion fix already present')
-
-          if 'ExpoReactNativeFactoryDelegate.swift' not in content:
-              content = content.replace(marker, marker + expo_factory_delegate_fix, 1)
-              print('OK: Expo Swift old-arch exclusion fix injected')
-          else:
-              print('OK: Expo Swift old-arch exclusion fix already present')
 
           if 'remove_from_project' not in content:
               content = content.replace(marker, marker + dedup_ruby, 1)
@@ -294,9 +177,6 @@
           grep -q "React-RCTAppDelegate" ios/Podfile \
             && echo "OK: ReactCodegen header fix present" \
             || (echo "ERROR: ReactCodegen header fix missing" && exit 1)
-          grep -q "ExpoViewShadowNode" ios/Podfile \
-            && echo "OK: ExpoViewShadowNode exclusion fix present" \
-            || (echo "ERROR: ExpoViewShadowNode exclusion fix missing" && exit 1)
           grep -q "SWIFT_ENABLE_EXPLICIT_MODULES" ios/Podfile \
             && echo "OK: SWIFT_ENABLE_EXPLICIT_MODULES fix present" \
             || (echo "ERROR: SWIFT_ENABLE_EXPLICIT_MODULES fix missing" && exit 1)
@@ -314,26 +194,6 @@
           ls "$GENERATED_DIR/" 2>/dev/null || echo "EMPTY"
 
           echo ""
-          echo "=== RCTAppDependencyProvider.mm first 40 lines (before fix) ==="
-          head -40 "$GENERATED_DIR/RCTAppDependencyProvider.mm" 2>/dev/null || echo "Not found"
-
-          # --- Fix 1: RCTDependencyProvider.h (relative import in .h file) ---
-          TARGET="$GENERATED_DIR/RCTDependencyProvider.h"
-          if [ ! -f "$TARGET" ]; then
-            FOUND=$(find ios/Pods/Headers -name "RCTDependencyProvider.h" 2>/dev/null | head -1)
-            if [ -n "$FOUND" ]; then
-              cp "$FOUND" "$TARGET"
-              echo "OK: RCTDependencyProvider.h copied from Pods"
-            else
-              printf '#pragma once\n#import <Foundation/Foundation.h>\n@protocol RCTDependencyProvider <NSObject>\n- (NSArray<NSString *> *)moduleClassNamesToSkip;\n@end\n' > "$TARGET"
-              echo "OK: RCTDependencyProvider.h stub created"
-            fi
-          else
-            echo "OK: RCTDependencyProvider.h already present"
-          fi
-
-          # --- Fix 2: Copy ALL generated headers to ReactCodegen public headers ---
-          echo ""
           echo "=== Copying generated headers to Pods/Headers/Public/ReactCodegen/ ==="
           if ls "$GENERATED_DIR"/*.h 1>/dev/null 2>&1; then
             for h in "$GENERATED_DIR"/*.h; do
@@ -345,410 +205,10 @@
             echo "No .h files in $GENERATED_DIR"
           fi
 
-          # --- Fix 3: Create stubs for new-arch-only headers (referenced by old .mm before overwrite) ---
-          for stub in RCTThirdPartyComponentsProvider RCTUnstableModulesRequiringMainQueueSetupProvider RCTModuleProviders; do
-            if [ ! -f "$PODS_REACTCODEGEN/${stub}.h" ]; then
-              printf '#pragma once\n#import <Foundation/Foundation.h>\n' > "$PODS_REACTCODEGEN/${stub}.h"
-              echo "Stub created: ${stub}.h"
-            fi
-          done
-
           echo ""
           echo "=== ReactCodegen public headers final list ==="
           ls "$PODS_REACTCODEGEN/" 2>/dev/null
 
-
-      - name: Patch ExpoAppDelegate.swift — old-arch (remove RCTReactNativeFactory references)
-        script: |
-          python3 - << 'PYEOF'
-          import re, sys, os
-
-          # Find ExpoAppDelegate.swift
-          filepath = 'node_modules/expo/ios/AppDelegates/ExpoAppDelegate.swift'
-          if not os.path.exists(filepath):
-              for root, dirs, files in os.walk('node_modules/expo/ios'):
-                  for f in files:
-                      if f == 'ExpoAppDelegate.swift':
-                          filepath = os.path.join(root, f)
-                          break
-          if not os.path.exists(filepath):
-              print('ExpoAppDelegate.swift not found — skipping')
-              sys.exit(0)
-
-          with open(filepath, 'r') as f:
-              content = f.read()
-
-          if 'RCTReactNativeFactory' not in content and 'ExpoReactNativeFactoryDelegate' not in content and 'RCTDefaultReactNativeFactoryDelegate' not in content:
-              print('OK: ExpoAppDelegate.swift has no new-arch types — no patch needed')
-              sys.exit(0)
-
-          original = content
-
-          # 1. If class inherits from a new-arch type as first item after ':', change to NSObject
-          content = re.sub(
-              r'(class\s+ExpoAppDelegate\s*:)\s*(ExpoReactNativeFactoryDelegate|RCTDefaultReactNativeFactoryDelegate)',
-              r'\1 NSObject',
-              content
-          )
-          # Remove from middle/end of inheritance list
-          content = re.sub(r',\s*(ExpoReactNativeFactoryDelegate|RCTDefaultReactNativeFactoryDelegate)\b', '', content)
-          content = re.sub(r'\b(ExpoReactNativeFactoryDelegate|RCTDefaultReactNativeFactoryDelegate)\s*,\s*', '', content)
-
-          # 2a. Remove ReactNativeFactoryProvider from class conformance list (regex — cannot delete the whole line!)
-          content = re.sub(r',\s*ReactNativeFactoryProvider\b', '', content)
-          content = re.sub(r'\bReactNativeFactoryProvider\s*,\s*', '', content)
-          content = re.sub(r'\bReactNativeFactoryProvider\b', '', content)
-
-          # 2b. Delete entire new-arch functions by name (handles multi-line signatures)
-          funcs_to_delete = ['recreateRootView', 'bindReactNativeFactory']
-
-          def delete_functions(src, func_names):
-              lines = src.split('\n')
-              result = []
-              i = 0
-              while i < len(lines):
-                  line = lines[i]
-                  if any(re.search(r'\bfunc\s+' + re.escape(name), line) for name in func_names):
-                      depth = 0
-                      found_open = False
-                      j = i
-                      while j < len(lines):
-                          depth += lines[j].count('{') - lines[j].count('}')
-                          if depth > 0:
-                              found_open = True
-                          j += 1
-                          if found_open and depth <= 0:
-                              break
-                      i = j
-                      continue
-                  result.append(line)
-                  i += 1
-              return '\n'.join(result)
-
-          content = delete_functions(content, funcs_to_delete)
-
-          # 2c. Remove remaining lines that reference new-arch-only types
-          new_arch_tokens = ['RCTReactNativeFactory', 'ExpoReactNativeFactory', 'RCTReleaseLevel', 'RCTDefaultReactNativeFactoryDelegate', 'ExpoReactNativeFactoryDelegate', 'self.factory', 'rootViewFactory']
-          lines = content.split('\n')
-          result_lines = []
-          skip_braces = 0
-          for line in lines:
-              if skip_braces > 0:
-                  skip_braces += line.count('{') - line.count('}')
-                  if skip_braces < 0:
-                      skip_braces = 0
-                  continue
-              if any(t in line for t in new_arch_tokens):
-                  opens = line.count('{')
-                  closes = line.count('}')
-                  if opens > closes:
-                      skip_braces = opens - closes
-                  continue
-              result_lines.append(line)
-          content = '\n'.join(result_lines)
-
-          if content == original:
-              print('OK: ExpoAppDelegate.swift unchanged (new-arch refs already removed or not found)')
-          else:
-              with open(filepath, 'w') as f:
-                  f.write(content)
-              print('OK: ExpoAppDelegate.swift patched — new-arch type references removed')
-          print('=== ExpoAppDelegate.swift (patched) ===')
-          print(content[:1000])
-          PYEOF
-
-      - name: Patch ReactCodegen module map — ObjC-only headers (old-arch fix)
-        script: |
-          python3 - << 'PYEOF2'
-          import os, glob
-
-          RCDIR = 'ios/Pods/Headers/Public/ReactCodegen'
-          mm_paths = (
-              glob.glob(RCDIR + '/*.modulemap') +
-              glob.glob('ios/Pods/ReactCodegen/**/*.modulemap', recursive=True) +
-              glob.glob('ios/Pods/Headers/**/*ReactCodegen*.modulemap', recursive=True)
-          )
-          seen = set()
-          unique_mm = []
-          for p in mm_paths:
-              rp = os.path.realpath(p)
-              if rp not in seen:
-                  seen.add(rp)
-                  unique_mm.append(p)
-
-          print("Module maps found: " + str(unique_mm))
-          if os.path.isdir(RCDIR):
-              print("Headers in " + RCDIR + ": " + str(sorted(os.listdir(RCDIR))))
-
-          safe = [
-              'RCTModulesConformingToProtocolsProvider.h',
-              'RCTThirdPartyComponentsProvider.h',
-              'RCTUnstableModulesRequiringMainQueueSetupProvider.h',
-              'RCTModuleProviders.h',
-              'RCTDependencyProvider.h',
-          ]
-          existing_safe = [h for h in safe if os.path.exists(RCDIR + '/' + h)]
-          print("Existing safe headers: " + str(existing_safe))
-
-          header_lines = "\n".join(['  header "' + h + '"' for h in existing_safe])
-          new_mm = "framework module ReactCodegen {\n" + header_lines + "\n  export *\n}\n"
-
-          written = 0
-          for p in unique_mm:
-              try:
-                  with open(p, 'w') as f:
-                      f.write(new_mm)
-                  print("OK rewritten: " + p)
-                  written += 1
-              except Exception as e:
-                  print("Error " + p + ": " + str(e))
-
-          if written == 0:
-              fallback = RCDIR + '/ReactCodegen.modulemap'
-              try:
-                  os.makedirs(RCDIR, exist_ok=True)
-                  with open(fallback, 'w') as f:
-                      f.write(new_mm)
-                  print("OK created fallback: " + fallback)
-                  written += 1
-              except Exception as e:
-                  print("Error fallback: " + str(e))
-
-          print("Total module maps written: " + str(written))
-          if written == 0:
-              print("WARNING: No ReactCodegen module map written")
-          PYEOF2
-      - name: Patch EXAppDelegateWrapper.h — remove RCTReactNativeFactoryDelegate (old-arch fix)
-        script: |
-          python3 - << 'PYEOF'
-          import sys, os, re
-
-          print('=== Patching EXAppDelegateWrapper.h: removing RCTReactNativeFactoryDelegate conformance ===')
-
-          def patch_wrapper(filepath):
-              try:
-                  with open(filepath, 'r') as f:
-                      content = f.read()
-              except Exception as e:
-                  print(f'  skip {filepath}: {e}')
-                  return False
-              if 'RCTReactNativeFactoryDelegate' not in content:
-                  print(f'  skip {filepath}: protocol not referenced')
-                  return False
-              new_content = re.sub(r',\s*RCTReactNativeFactoryDelegate', '', content)
-              new_content = re.sub(r'RCTReactNativeFactoryDelegate\s*,\s*', '', new_content)
-              if new_content == content:
-                  new_content = content.replace('RCTReactNativeFactoryDelegate', '')
-              if new_content == content:
-                  print(f'  warn {filepath}: still unchanged, skipping')
-                  return False
-              try:
-                  with open(filepath, 'w') as f:
-                      f.write(new_content)
-                  print(f'  OK patched: {filepath}')
-                  return True
-              except Exception as e:
-                  print(f'  fail {filepath}: {e}')
-                  return False
-
-          patched = 0
-
-          # 1. Patch the node_modules canonical source first
-          nm_path = 'node_modules/expo-modules-core/ios/AppDelegates/EXAppDelegateWrapper.h'
-          if os.path.exists(nm_path):
-              if patch_wrapper(nm_path):
-                  patched += 1
-          else:
-              for root, dirs, files in os.walk('node_modules/expo-modules-core'):
-                  for fname in files:
-                      if fname == 'EXAppDelegateWrapper.h':
-                          if patch_wrapper(os.path.join(root, fname)):
-                              patched += 1
-
-          # 2. Patch all copies/symlinks in ios/Pods/Headers/ (symlinks write through to target)
-          for root, dirs, files in os.walk('ios/Pods/Headers'):
-              for fname in files:
-                  if fname == 'EXAppDelegateWrapper.h':
-                      if patch_wrapper(os.path.join(root, fname)):
-                          patched += 1
-
-          print(f'=== Total patched: {patched} ===')
-          if patched == 0:
-              print('WARNING: No EXAppDelegateWrapper.h files were patched')
-          PYEOF
-
-      - name: Patch EXAppDelegateWrapper.mm — old-arch (remove factory/dependencyProvider method impls)
-        script: |
-          python3 - << 'PYEOF'
-          import re, sys, os
-
-          # EXAppDelegateWrapper.mm is in node_modules/expo/ios/AppDelegates/ (not expo-modules-core)
-          candidates = [
-              'node_modules/expo/ios/AppDelegates/EXAppDelegateWrapper.mm',
-              'node_modules/expo-modules-core/ios/AppDelegates/EXAppDelegateWrapper.mm',
-          ]
-          filepath = None
-          for c in candidates:
-              if os.path.exists(c):
-                  filepath = c
-                  break
-          if filepath is None:
-              for root, dirs, files in os.walk('node_modules'):
-                  for f in files:
-                      if f == 'EXAppDelegateWrapper.mm':
-                          filepath = os.path.join(root, f)
-                          break
-                  if filepath:
-                      break
-          if filepath is None:
-              print('EXAppDelegateWrapper.mm not found — skipping')
-              sys.exit(0)
-
-          print(f'Found: {filepath}')
-          with open(filepath, 'r') as f:
-              content = f.read()
-
-          tokens = ['.factory', 'dependencyProvider']
-          if not any(t in content for t in tokens):
-              print('OK: EXAppDelegateWrapper.mm has no new-arch refs — no patch needed')
-              sys.exit(0)
-
-          original = content
-
-          def delete_objc_methods_with_tokens(src, check_tokens):
-              lines = src.split('\n')
-              result = []
-              i = 0
-              while i < len(lines):
-                  line = lines[i]
-                  stripped = line.strip()
-                  if re.match(r'^[-+]\s*\(', stripped):
-                      j = i
-                      depth = 0
-                      found_open = False
-                      body_lines = []
-                      while j < len(lines):
-                          body_lines.append(lines[j])
-                          depth += lines[j].count('{') - lines[j].count('}')
-                          if '{' in lines[j]:
-                              found_open = True
-                          j += 1
-                          if found_open and depth <= 0:
-                              break
-                      if found_open:
-                          full_method = '\n'.join(body_lines)
-                          if any(t in full_method for t in check_tokens):
-                              i = j
-                              continue
-                          else:
-                              result.extend(body_lines)
-                              i = j
-                              continue
-                  result.append(line)
-                  i += 1
-              return '\n'.join(result)
-
-          content = delete_objc_methods_with_tokens(content, tokens)
-
-          # Remove @property declarations for factory/dependencyProvider in @interface extensions
-          content = re.sub(r'@property[^\n]*\bfactory\b[^\n]*\n', '', content)
-          content = re.sub(r'@property[^\n]*\bdependencyProvider\b[^\n]*\n', '', content)
-          content = re.sub(r'@synthesize[^\n]*\bfactory\b[^\n]*\n', '', content)
-          content = re.sub(r'@synthesize[^\n]*\bdependencyProvider\b[^\n]*\n', '', content)
-
-          if content == original:
-              print('OK: EXAppDelegateWrapper.mm unchanged (new-arch refs already removed or not found)')
-          else:
-              with open(filepath, 'w') as f:
-                  f.write(content)
-              print('OK: EXAppDelegateWrapper.mm patched — factory/dependencyProvider method impls removed')
-          print('=== EXAppDelegateWrapper.mm (first 600 chars) ===')
-          print(content[:600])
-          PYEOF
-
-      - name: Overwrite RCTAppDependencyProvider.mm — old-arch (AFTER pod install)
-        script: |
-          python3 - << 'PYEOF'
-          import os, sys
-
-          mmfile = 'ios/build/generated/ios/RCTAppDependencyProvider.mm'
-          if not os.path.exists(mmfile):
-              print('RCTAppDependencyProvider.mm not found — skipping')
-              sys.exit(0)
-
-          with open(mmfile, 'r') as f:
-              original = f.read()
-          print('=== Content BEFORE overwrite (pod install may have regenerated) ===')
-          print(original)
-
-          # pod install regenerates this file with new-arch Fabric methods.
-          # We overwrite it here (AFTER pod install) with old-arch-only content.
-          known_good = (
-              "// Copyright (c) Meta Platforms, Inc. and affiliates.\n"
-              "// This source code is licensed under the MIT license.\n"
-              "\n"
-              "#import \"RCTAppDependencyProvider.h\"\n"
-              "#import <ReactCodegen/RCTModulesConformingToProtocolsProvider.h>\n"
-              "\n"
-              "@implementation RCTAppDependencyProvider\n"
-              "\n"
-              "- (nonnull NSArray<NSString *> *)URLRequestHandlerClassNames {\n"
-              "  return RCTModulesConformingToProtocolsProvider.URLRequestHandlerClassNames;\n"
-              "}\n"
-              "\n"
-              "- (nonnull NSArray<NSString *> *)imageDataDecoderClassNames {\n"
-              "  return RCTModulesConformingToProtocolsProvider.imageDataDecoderClassNames;\n"
-              "}\n"
-              "\n"
-              "- (nonnull NSArray<NSString *> *)imageURLLoaderClassNames {\n"
-              "  return RCTModulesConformingToProtocolsProvider.imageURLLoaderClassNames;\n"
-              "}\n"
-              "\n"
-              "- (nonnull NSArray<NSString *> *)unstableModulesRequiringMainQueueSetup {\n"
-              "  return @[];\n"
-              "}\n"
-              "\n"
-              "@end\n"
-          )
-
-          with open(mmfile, 'w') as f:
-              f.write(known_good)
-          print('=== Written (new content — no Fabric types) ===')
-          print(known_good)
-          print('OK: RCTAppDependencyProvider.mm overwritten after pod install')
-          PYEOF
-
-
-      - name: Patch RCTAppDependencyProvider.h — old-arch (remove C++ ReactCodegen imports)
-        script: |
-          python3 - << 'PYEOF2'
-          import os
-
-          old_arch_h = "#pragma once\n#import <Foundation/Foundation.h>\n\nNS_ASSUME_NONNULL_BEGIN\n\n@interface RCTAppDependencyProvider : NSObject\n- (nonnull NSArray<NSString *> *)URLRequestHandlerClassNames;\n- (nonnull NSArray<NSString *> *)imageDataDecoderClassNames;\n- (nonnull NSArray<NSString *> *)imageURLLoaderClassNames;\n- (nonnull NSArray<NSString *> *)unstableModulesRequiringMainQueueSetup;\n@end\n\nNS_ASSUME_NONNULL_END\n"
-
-          patched = 0
-          for root, dirs, files in os.walk('ios/Pods/Headers'):
-              for fname in files:
-                  if fname == 'RCTAppDependencyProvider.h':
-                      filepath = os.path.join(root, fname)
-                      try:
-                          with open(filepath, 'r') as f:
-                              c = f.read()
-                          if ('ReactCodegen' in c or 'RCTThirdParty' in c or
-                                  'RCTComponent' in c or 'RCTModules' in c):
-                              with open(filepath, 'w') as f:
-                                  f.write(old_arch_h)
-                              print("OK patched: " + filepath)
-                              patched += 1
-                          else:
-                              print("Skip (no new-arch refs): " + filepath)
-                      except Exception as e:
-                          print("Error " + filepath + ": " + str(e))
-
-          print("Total patched: " + str(patched))
-          if patched == 0:
-              print("WARNING: No new-arch RCTAppDependencyProvider.h found to patch")
-          PYEOF2
       - name: Set up code signing
         script: |
           keychain initialize
@@ -795,6 +255,9 @@
             echo ""
             echo "=== REAL CLANG ERRORS ==="
             grep "error:" /tmp/xcodebuild_full.log | grep -v "\-Werror" | grep -v "serialize-diagnostics" | head -50
+            echo ""
+            echo "=== UNDEFINED SYMBOLS ==="
+            grep -A3 "Undefined symbols" /tmp/xcodebuild_full.log | head -30
             exit $XCODE_EXIT
           fi
 
@@ -831,4 +294,3 @@
         key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
         issuer_id: $APP_STORE_CONNECT_ISSUER_ID
         submit_to_testflight: true
-
