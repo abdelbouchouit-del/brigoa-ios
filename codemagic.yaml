@@ -166,11 +166,11 @@
               installer.pods_project.targets.each do |target|
                 if target.name == 'Expo'
                   target.build_configurations.each do |config|
-                    config.build_settings['EXCLUDED_SOURCE_FILE_NAMES'] = '$(inherited) ExpoReactNativeFactoryDelegate.swift ExpoAppDelegate.swift'
+                    config.build_settings['EXCLUDED_SOURCE_FILE_NAMES'] = '$(inherited) ExpoReactNativeFactoryDelegate.swift ExpoAppDelegate.swift ExpoReactNativeFactory.swift AppDelegatesLoaderDelegate.swift'
                   end
                 end
               end
-              puts "[patch] Expo: ExpoReactNativeFactoryDelegate.swift + ExpoAppDelegate.swift excluded (old-arch — RCTDefaultReactNativeFactoryDelegate/RCTReactNativeFactory not in old-arch)"
+              puts "[patch] Expo: 4 new-arch AppDelegates Swift files excluded (old-arch — RCTDefaultReactNativeFactoryDelegate/RCTReactNativeFactory/RCTReleaseLevel not in old-arch)"
             rescue => e
               puts "[patch] Expo Swift exclusion warning: " + e.message
             end
