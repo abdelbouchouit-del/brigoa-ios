@@ -166,11 +166,11 @@
               installer.pods_project.targets.each do |target|
                 if target.name == 'Expo'
                   target.build_configurations.each do |config|
-                    config.build_settings['EXCLUDED_SOURCE_FILE_NAMES'] = '$(inherited) ExpoReactNativeFactoryDelegate.swift ExpoAppDelegate.swift ExpoReactNativeFactory.swift'
+                    config.build_settings['EXCLUDED_SOURCE_FILE_NAMES'] = '$(inherited) ExpoReactNativeFactoryDelegate.swift ExpoReactNativeFactory.swift'
                   end
                 end
               end
-              puts "[patch] Expo: 3 new-arch AppDelegates Swift files excluded (old-arch — RCTDefaultReactNativeFactoryDelegate/RCTReactNativeFactory/RCTReleaseLevel not in old-arch)"
+              puts "[patch] Expo: 2 new-arch Swift files excluded (ExpoAppDelegate.swift kept — patched separately; RCTDefaultReactNativeFactoryDelegate/RCTReleaseLevel excluded)"
             rescue => e
               puts "[patch] Expo Swift exclusion warning: " + e.message
             end
@@ -294,6 +294,72 @@
           echo "=== ReactCodegen public headers final list ==="
           ls "$PODS_REACTCODEGEN/" 2>/dev/null
 
+
+      - name: Patch ExpoAppDelegate.swift — old-arch (remove RCTReactNativeFactory references)
+        script: |
+          python3 - << 'PYEOF'
+          import re, sys, os
+
+          # Find ExpoAppDelegate.swift
+          filepath = 'node_modules/expo/ios/AppDelegates/ExpoAppDelegate.swift'
+          if not os.path.exists(filepath):
+              for root, dirs, files in os.walk('node_modules/expo/ios'):
+                  for f in files:
+                      if f == 'ExpoAppDelegate.swift':
+                          filepath = os.path.join(root, f)
+                          break
+          if not os.path.exists(filepath):
+              print('ExpoAppDelegate.swift not found — skipping')
+              sys.exit(0)
+
+          with open(filepath, 'r') as f:
+              content = f.read()
+
+          if 'RCTReactNativeFactory' not in content and 'ExpoReactNativeFactoryDelegate' not in content and 'RCTDefaultReactNativeFactoryDelegate' not in content:
+              print('OK: ExpoAppDelegate.swift has no new-arch types — no patch needed')
+              sys.exit(0)
+
+          original = content
+
+          # 1. If class inherits from a new-arch type as first item after ':', change to NSObject
+          content = re.sub(
+              r'(class\s+ExpoAppDelegate\s*:)\s*(ExpoReactNativeFactoryDelegate|RCTDefaultReactNativeFactoryDelegate)',
+              r'\1 NSObject',
+              content
+          )
+          # Remove from middle/end of inheritance list
+          content = re.sub(r',\s*(ExpoReactNativeFactoryDelegate|RCTDefaultReactNativeFactoryDelegate)\b', '', content)
+          content = re.sub(r'\b(ExpoReactNativeFactoryDelegate|RCTDefaultReactNativeFactoryDelegate)\s*,\s*', '', content)
+
+          # 2. Remove lines/blocks that reference new-arch-only types
+          new_arch_tokens = ['RCTReactNativeFactory', 'ExpoReactNativeFactory', 'RCTReleaseLevel', 'RCTDefaultReactNativeFactoryDelegate', 'ExpoReactNativeFactoryDelegate']
+          lines = content.split('\n')
+          result_lines = []
+          skip_braces = 0
+          for line in lines:
+              if skip_braces > 0:
+                  skip_braces += line.count('{') - line.count('}')
+                  if skip_braces < 0:
+                      skip_braces = 0
+                  continue
+              if any(t in line for t in new_arch_tokens):
+                  opens = line.count('{')
+                  closes = line.count('}')
+                  if opens > closes:
+                      skip_braces = opens - closes
+                  continue
+              result_lines.append(line)
+          content = '\n'.join(result_lines)
+
+          if content == original:
+              print('OK: ExpoAppDelegate.swift unchanged (new-arch refs already removed or not found)')
+          else:
+              with open(filepath, 'w') as f:
+                  f.write(content)
+              print('OK: ExpoAppDelegate.swift patched — new-arch type references removed')
+          print('=== ExpoAppDelegate.swift (patched) ===')
+          print(content[:1000])
+          PYEOF
 
       - name: Patch ReactCodegen module map — ObjC-only headers (old-arch fix)
         script: |
