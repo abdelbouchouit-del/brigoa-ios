@@ -273,78 +273,63 @@
           echo "=== ReactCodegen public headers final list ==="
           ls "$PODS_REACTCODEGEN/" 2>/dev/null
 
-      - name: Patch EXAppDelegateWrapper.h — fix RCTReactNativeFactoryDelegate (after pod install)
+      - name: Patch EXAppDelegateWrapper.h — remove RCTReactNativeFactoryDelegate (old-arch fix)
         script: |
           python3 - << 'PYEOF'
-          import sys, os
+          import sys, os, re
 
-          # Dynamically find RCTReactNativeFactory.h to get the correct import path
-          found_factory = None
-          for root, dirs, files in os.walk('ios/Pods/Headers'):
-              for f in files:
-                  if f == 'RCTReactNativeFactory.h':
-                      found_factory = os.path.join(root, f)
-                      break
-              if found_factory:
-                  break
+          print('=== Patching EXAppDelegateWrapper.h: removing RCTReactNativeFactoryDelegate conformance ===')
 
-          if not found_factory:
-              print('RCTReactNativeFactory.h not found in ios/Pods/Headers — skipping')
-              sys.exit(0)
-          print(f'Found factory header: {found_factory}')
+          def patch_wrapper(filepath):
+              try:
+                  with open(filepath, 'r') as f:
+                      content = f.read()
+              except Exception as e:
+                  print(f'  skip {filepath}: {e}')
+                  return False
+              if 'RCTReactNativeFactoryDelegate' not in content:
+                  print(f'  skip {filepath}: protocol not referenced')
+                  return False
+              new_content = re.sub(r',\s*RCTReactNativeFactoryDelegate', '', content)
+              new_content = re.sub(r'RCTReactNativeFactoryDelegate\s*,\s*', '', new_content)
+              if new_content == content:
+                  new_content = content.replace('RCTReactNativeFactoryDelegate', '')
+              if new_content == content:
+                  print(f'  warn {filepath}: still unchanged, skipping')
+                  return False
+              try:
+                  with open(filepath, 'w') as f:
+                      f.write(new_content)
+                  print(f'  OK patched: {filepath}')
+                  return True
+              except Exception as e:
+                  print(f'  fail {filepath}: {e}')
+                  return False
 
-          # Build the import path relative to Headers/Public
-          try:
-              rel = os.path.relpath(found_factory, 'ios/Pods/Headers/Public')
-              import_line = f'#import <{rel}>'
-          except Exception:
-              import_line = '#import <React-RCTAppDelegate/RCTReactNativeFactory.h>'
-          print(f'Import line: {import_line}')
+          patched = 0
 
-          # Find EXAppDelegateWrapper.h
-          wrapper = None
-          for root, dirs, files in os.walk('ios/Pods/Headers'):
-              for f in files:
-                  if f == 'EXAppDelegateWrapper.h':
-                      wrapper = os.path.join(root, f)
-                      break
-              if wrapper:
-                  break
-
-          if not wrapper:
-              print('EXAppDelegateWrapper.h not found — skipping')
-              sys.exit(0)
-          print(f'Patching: {wrapper}')
-
-          with open(wrapper, 'r') as f:
-              content = f.read()
-          lines = content.split('\n')
-
-          if 'RCTReactNativeFactoryDelegate' not in content:
-              print('RCTReactNativeFactoryDelegate not in file — no patch needed')
-              sys.exit(0)
-
-          if 'RCTReactNativeFactory' in content:
-              print('RCTReactNativeFactory already in file — no patch needed')
-              sys.exit(0)
-
-          print('=== Lines 10-20 (before patch) ===')
-          for i, l in enumerate(lines[9:20], 10):
-              print(f'{i}: {l}')
-
-          last_import = -1
-          for i, l in enumerate(lines):
-              if l.strip().startswith('#import') or l.strip().startswith('#include'):
-                  last_import = i
-
-          if last_import >= 0:
-              lines.insert(last_import + 1, import_line)
+          # 1. Patch the node_modules canonical source first
+          nm_path = 'node_modules/expo-modules-core/ios/AppDelegates/EXAppDelegateWrapper.h'
+          if os.path.exists(nm_path):
+              if patch_wrapper(nm_path):
+                  patched += 1
           else:
-              lines.insert(0, import_line)
+              for root, dirs, files in os.walk('node_modules/expo-modules-core'):
+                  for fname in files:
+                      if fname == 'EXAppDelegateWrapper.h':
+                          if patch_wrapper(os.path.join(root, fname)):
+                              patched += 1
 
-          with open(wrapper, 'w') as f:
-              f.write('\n'.join(lines))
-          print(f'OK: EXAppDelegateWrapper.h patched — {import_line} added')
+          # 2. Patch all copies/symlinks in ios/Pods/Headers/ (symlinks write through to target)
+          for root, dirs, files in os.walk('ios/Pods/Headers'):
+              for fname in files:
+                  if fname == 'EXAppDelegateWrapper.h':
+                      if patch_wrapper(os.path.join(root, fname)):
+                          patched += 1
+
+          print(f'=== Total patched: {patched} ===')
+          if patched == 0:
+              print('WARNING: No EXAppDelegateWrapper.h files were patched')
           PYEOF
 
       - name: Overwrite RCTAppDependencyProvider.mm — old-arch (AFTER pod install)
