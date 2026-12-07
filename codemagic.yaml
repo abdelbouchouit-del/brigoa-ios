@@ -336,8 +336,36 @@
           content = re.sub(r'\bReactNativeFactoryProvider\s*,\s*', '', content)
           content = re.sub(r'\bReactNativeFactoryProvider\b', '', content)
 
-          # 2b. Remove lines/blocks that reference new-arch-only types
-          new_arch_tokens = ['RCTReactNativeFactory', 'ExpoReactNativeFactory', 'RCTReleaseLevel', 'RCTDefaultReactNativeFactoryDelegate', 'ExpoReactNativeFactoryDelegate', 'self.factory', 'recreateRootView', 'rootViewFactory', 'bindReactNativeFactory']
+          # 2b. Delete entire new-arch functions by name (handles multi-line signatures)
+          funcs_to_delete = ['recreateRootView', 'bindReactNativeFactory']
+
+          def delete_functions(src, func_names):
+              lines = src.split('\n')
+              result = []
+              i = 0
+              while i < len(lines):
+                  line = lines[i]
+                  if any(re.search(r'\bfunc\s+' + re.escape(name), line) for name in func_names):
+                      depth = 0
+                      found_open = False
+                      j = i
+                      while j < len(lines):
+                          depth += lines[j].count('{') - lines[j].count('}')
+                          if depth > 0:
+                              found_open = True
+                          j += 1
+                          if found_open and depth <= 0:
+                              break
+                      i = j
+                      continue
+                  result.append(line)
+                  i += 1
+              return '\n'.join(result)
+
+          content = delete_functions(content, funcs_to_delete)
+
+          # 2c. Remove remaining lines that reference new-arch-only types
+          new_arch_tokens = ['RCTReactNativeFactory', 'ExpoReactNativeFactory', 'RCTReleaseLevel', 'RCTDefaultReactNativeFactoryDelegate', 'ExpoReactNativeFactoryDelegate', 'self.factory', 'rootViewFactory']
           lines = content.split('\n')
           result_lines = []
           skip_braces = 0
