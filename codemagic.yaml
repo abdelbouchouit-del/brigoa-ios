@@ -193,6 +193,22 @@
           echo "=== Generated files ==="
           ls "$GENERATED_DIR/" 2>/dev/null || echo "EMPTY"
 
+          # RCTAppDependencyProvider.h uses #import "RCTDependencyProvider.h" (relative)
+          # so the file must exist in the same generated directory
+          TARGET="$GENERATED_DIR/RCTDependencyProvider.h"
+          if [ ! -f "$TARGET" ]; then
+            FOUND=$(find ios/Pods/Headers -name "RCTDependencyProvider.h" 2>/dev/null | head -1)
+            if [ -n "$FOUND" ]; then
+              cp "$FOUND" "$TARGET"
+              echo "OK: RCTDependencyProvider.h copied from Pods to $GENERATED_DIR"
+            else
+              printf '#pragma once\n#import <Foundation/Foundation.h>\n@protocol RCTDependencyProvider <NSObject>\n- (NSArray<NSString *> *)moduleClassNamesToSkip;\n@end\n' > "$TARGET"
+              echo "OK: RCTDependencyProvider.h stub created in $GENERATED_DIR"
+            fi
+          else
+            echo "OK: RCTDependencyProvider.h already present"
+          fi
+
           echo ""
           echo "=== Copying generated headers to Pods/Headers/Public/ReactCodegen/ ==="
           if ls "$GENERATED_DIR"/*.h 1>/dev/null 2>&1; then
