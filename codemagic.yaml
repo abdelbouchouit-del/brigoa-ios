@@ -287,7 +287,7 @@
                   '@end\n'
                   '\n'
                   '@interface RCTModuleProviders : NSObject\n'
-                  '@property (class, nonatomic, readonly) NSArray<id<RCTModuleProvider>> *moduleProviders;\n'
+                  '@property (class, nonatomic, readonly) NSDictionary<NSString *, id<RCTModuleProvider>> *moduleProviders;\n'
                   '@end\n'
               ),
               'RCTUnstableModulesRequiringMainQueueSetupProvider.h': (
@@ -295,7 +295,7 @@
                   '#import <Foundation/Foundation.h>\n'
                   '\n'
                   '@interface RCTUnstableModulesRequiringMainQueueSetupProvider : NSObject\n'
-                  '@property (class, nonatomic, readonly) NSArray<Class> *modules;\n'
+                  '@property (class, nonatomic, readonly) NSArray<NSString *> *modules;\n'
                   '@end\n'
               ),
               'RCTDependencyProvider.h': (
@@ -333,11 +333,11 @@
                   '@end\n'
                   '\n'
                   '@interface RCTModuleProviders : NSObject\n'
-                  '@property (class, nonatomic, readonly) NSArray<id<RCTModuleProvider>> *moduleProviders;\n'
+                  '@property (class, nonatomic, readonly) NSDictionary<NSString *, id<RCTModuleProvider>> *moduleProviders;\n'
                   '@end\n'
                   '\n'
                   '@interface RCTUnstableModulesRequiringMainQueueSetupProvider : NSObject\n'
-                  '@property (class, nonatomic, readonly) NSArray<Class> *modules;\n'
+                  '@property (class, nonatomic, readonly) NSArray<NSString *> *modules;\n'
                   '@end\n'
               ),
           }
