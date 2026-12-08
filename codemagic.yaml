@@ -67,6 +67,42 @@
           print('OK: EXJSIConversions.mm patched — createFromUtf16 removed')
           PYEOF
 
+      - name: Patch expo-modules-core — EXJSIInstaller RCTRuntimeExecutor missing import
+        script: |
+          python3 - << 'PYEOF'
+          import sys
+
+          filepath = 'node_modules/expo-modules-core/ios/JSI/EXJSIInstaller.mm'
+          try:
+              with open(filepath, 'r') as f:
+                  content = f.read()
+          except FileNotFoundError:
+              print('EXJSIInstaller.mm not found — skipping')
+              sys.exit(0)
+
+          # EXJSIInstaller.h only forward-declares RCTRuntimeExecutor (@class RCTRuntimeExecutor;)
+          # but EXJSIInstaller.mm calls [executor execute:...] which requires the full interface.
+          # The header is available via CocoaPods (__has_include returns true), so we just add the import.
+          marker = '#import <ExpoModulesCore/Swift.h>'
+          new_block = (
+              '#import <ExpoModulesCore/Swift.h>\n'
+              '\n'
+              '#if __has_include(<ReactCommon/RCTRuntimeExecutor.h>)\n'
+              '#import <ReactCommon/RCTRuntimeExecutor.h>\n'
+              '#endif'
+          )
+
+          if '#import <ReactCommon/RCTRuntimeExecutor.h>' in content:
+              print('OK: RCTRuntimeExecutor import already present — no patch needed')
+          elif marker in content:
+              patched = content.replace(marker, new_block, 1)
+              with open(filepath, 'w') as f:
+                  f.write(patched)
+              print('OK: EXJSIInstaller.mm patched — added RCTRuntimeExecutor import')
+          else:
+              print('WARNING: Expected marker not found in EXJSIInstaller.mm')
+          PYEOF
+
       - name: Patch expo-modules-core — ExpoViewShadowNode + YGDisplayContents compat
         script: |
           python3 - << 'PYEOF'
