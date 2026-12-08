@@ -324,6 +324,146 @@
           rm -rf ios/Pods
           cd ios && pod install --repo-update
 
+      - name: Patch Pods umbrella — guard C++ (JSI/Fabric) headers for Obj-C module compat
+        script: |
+          python3 - << 'PYEOF'
+          import os, re
+
+          def guard_imports_in_umbrella(filepath, cpp_headers, description):
+              if not os.path.exists(filepath):
+                  print(f'WARNING: {filepath} not found — skipping')
+                  return
+              with open(filepath) as f:
+                  content = f.read()
+              original = content
+              all_lines = content.splitlines(keepends=True)
+              lines_out = []
+              for i, line in enumerate(all_lines):
+                  stripped = line.strip()
+                  if stripped.startswith('#import '):
+                      hdr = stripped[len('#import '):].rstrip()
+                      if hdr in cpp_headers:
+                          already = (i > 0 and all_lines[i-1].strip() == '#ifdef __cplusplus')
+                          if not already:
+                              lines_out.append('#ifdef __cplusplus\n')
+                              lines_out.append(line)
+                              lines_out.append('#endif\n')
+                              print(f'  guarded: {hdr}')
+                              continue
+                  lines_out.append(line)
+              content = ''.join(lines_out)
+              if content != original:
+                  with open(filepath, 'w') as f:
+                      f.write(content)
+                  print(f'OK: {description} patched')
+              else:
+                  print(f'OK: {description} — already patched or header not found')
+
+          def wrap_cpp_header(filepath):
+              if not os.path.exists(filepath):
+                  print(f'WARNING: {filepath} not found — skipping')
+                  return
+              with open(filepath) as f:
+                  content = f.read()
+              if '#ifdef __cplusplus\n' in content and '#endif /* __cplusplus */' in content:
+                  print(f'OK: {filepath} already wrapped')
+                  return
+              content = re.sub(r'\n#ifndef __cplusplus\n#error[^\n]*\n#endif\n', '\n', content)
+              m = re.search(r'(#pragma once\s*\n)', content)
+              if not m:
+                  print(f'WARNING: No #pragma once in {filepath}')
+                  return
+              before = content[:m.end()]
+              after  = content[m.end():]
+              if not after.strip():
+                  print(f'OK: {filepath} empty after pragma — skipping')
+                  return
+              with open(filepath, 'w') as f:
+                  f.write(before + '\n#ifdef __cplusplus\n' + after.rstrip() + '\n#endif /* __cplusplus */\n')
+              print(f'OK: {filepath} wrapped with #ifdef __cplusplus')
+
+          def guard_cpp_includes(filepath):
+              if not os.path.exists(filepath):
+                  print(f'WARNING: {filepath} not found — skipping')
+                  return
+              with open(filepath) as f:
+                  content = f.read()
+              original = content
+              all_lines = content.splitlines(keepends=True)
+              lines_out = []
+              for i, line in enumerate(all_lines):
+                  stripped = line.strip()
+                  is_cpp = (stripped.startswith('#include <ReactCodegen/') or
+                            stripped.startswith('#import <ReactCodegen/FBReactNativeSpec'))
+                  already = (i > 0 and all_lines[i-1].strip() == '#ifdef __cplusplus')
+                  if is_cpp and not already:
+                      lines_out.append('#ifdef __cplusplus\n')
+                      lines_out.append(line)
+                      lines_out.append('#endif\n')
+                      print(f'  guarded: {stripped}')
+                  else:
+                      lines_out.append(line)
+              content = ''.join(lines_out)
+              if content != original:
+                  with open(filepath, 'w') as f:
+                      f.write(content)
+                  print(f'OK: {filepath} patched')
+              else:
+                  print(f'OK: {filepath} — no C++ includes found')
+
+          # 1 — ExpoModulesCore.h umbrella: guard JSI + Fabric (C++) imports
+          # Chain that failed: .m file -> @import Expo -> ExpoModulesCore.h:43 -> EXJSIInstaller.h
+          # -> (New Arch chain) -> ReactAppDependencyProvider -> ReactCodegen -> FBReactNativeSpec.h -> #error
+          print('\n=== 1: ExpoModulesCore.h umbrella ===')
+          guard_imports_in_umbrella(
+              'ios/Pods/Headers/Public/ExpoModulesCore/ExpoModulesCore/ExpoModulesCore.h',
+              {
+                  '<ExpoModulesCore/EXJSIConversions.h>',
+                  '<ExpoModulesCore/EXJSIInstaller.h>',
+                  '<ExpoModulesCore/EXJSIUtils.h>',
+                  '<ExpoModulesCore/ExpoModulesHostObject.h>',
+                  '<ExpoModulesCore/JSIUtils.h>',
+                  '<ExpoModulesCore/ExpoViewComponentDescriptor.h>',
+                  '<ExpoModulesCore/ExpoViewEventEmitter.h>',
+                  '<ExpoModulesCore/ExpoViewProps.h>',
+                  '<ExpoModulesCore/ExpoViewShadowNode.h>',
+                  '<ExpoModulesCore/ExpoViewState.h>',
+                  '<ExpoModulesCore/NativeModule.h>',
+                  '<ExpoModulesCore/SharedObject.h>',
+                  '<ExpoModulesCore/SharedRef.h>',
+                  '<ExpoModulesCore/TypedArray.h>',
+                  '<ExpoModulesCore/LazyObject.h>',
+                  '<ExpoModulesCore/EventEmitter.h>',
+                  '<ExpoModulesCore/ObjectDeallocator.h>',
+                  '<ExpoModulesCore/TestingSyncJSCallInvoker.h>',
+                  '<ExpoModulesCore/BridgelessJSCallInvoker.h>',
+                  '<ExpoModulesCore/TestingJSCallInvoker.h>',
+              },
+              'ExpoModulesCore.h umbrella'
+          )
+
+          # 2 — ReactCodegen-umbrella.h: guard FBReactNativeSpec (C++) imports
+          print('\n=== 2: ReactCodegen-umbrella.h ===')
+          guard_imports_in_umbrella(
+              'ios/Pods/Headers/Public/ReactCodegen/ReactCodegen-umbrella.h',
+              {'"FBReactNativeSpec/FBReactNativeSpec.h"', '"FBReactNativeSpecJSI.h"'},
+              'ReactCodegen-umbrella.h'
+          )
+
+          # 3 — FBReactNativeSpec.h: wrap entire C++ body with #ifdef __cplusplus
+          print('\n=== 3: FBReactNativeSpec.h ===')
+          wrap_cpp_header('ios/Pods/Headers/Public/ReactCodegen/FBReactNativeSpec/FBReactNativeSpec.h')
+
+          # 4 — FBReactNativeSpecJSI.h: wrap entire C++ body with #ifdef __cplusplus
+          print('\n=== 4: FBReactNativeSpecJSI.h ===')
+          wrap_cpp_header('ios/Pods/Headers/Public/ReactCodegen/FBReactNativeSpecJSI.h')
+
+          # 5 — RCTAppDependencyProvider.h (generated): guard C++ ReactCodegen includes
+          print('\n=== 5: RCTAppDependencyProvider.h (generated) ===')
+          guard_cpp_includes('ios/build/generated/ios/RCTAppDependencyProvider.h')
+
+          PYEOF
+
       - name: Fix generated iOS headers + patch RCTAppDependencyProvider.mm
         script: |
           GENERATED_DIR="ios/build/generated/ios"
