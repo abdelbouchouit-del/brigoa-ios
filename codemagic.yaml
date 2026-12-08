@@ -193,17 +193,26 @@
           PODS_REACTCODEGEN="ios/Pods/Headers/Public/ReactCodegen"
           mkdir -p "$PODS_REACTCODEGEN"
 
-          echo "=== Diagnostic: GENERATED_DIR ==="
-          ls -la "$GENERATED_DIR/" 2>/dev/null || echo "EMPTY"
+          echo "=== Diagnostic: GENERATED_DIR top-level .h ==="
+          ls "$GENERATED_DIR"/*.h 2>/dev/null || echo "EMPTY"
 
           echo ""
           echo "=== Diagnostic: PODS_REACTCODEGEN ==="
-          ls -la "$PODS_REACTCODEGEN/" 2>/dev/null || echo "EMPTY"
+          ls "$PODS_REACTCODEGEN"/*.h 2>/dev/null || echo "EMPTY"
+
+          echo ""
+          echo "=== STEP 0: Copy ALL .h from PODS_REACTCODEGEN to GENERATED_DIR (no-overwrite) ==="
+          if ls "$PODS_REACTCODEGEN"/*.h 1>/dev/null 2>&1; then
+            find "$PODS_REACTCODEGEN" -maxdepth 1 -name "*.h" -exec cp -n {} "$GENERATED_DIR/" \; \
+              && echo "Headers copied from PODS_REACTCODEGEN"
+          else
+            echo "No .h in PODS_REACTCODEGEN"
+          fi
 
           echo ""
           echo "=== STEP 1: Patch RCTAppDependencyProvider.mm — use relative imports ==="
           python3 - << 'PYEOF'
-          import re, os, subprocess, shutil
+          import re, os
 
           generated_dir = 'ios/build/generated/ios'
           mm_file = generated_dir + '/RCTAppDependencyProvider.mm'
@@ -215,12 +224,10 @@
           with open(mm_file, 'r') as f:
               content = f.read()
 
-          print('Original imports in RCTAppDependencyProvider.mm:')
-          for i, line in enumerate(content.split('\n')[:25], 1):
-              if '#import' in line or '#include' in line:
-                  print('  line ' + str(i) + ': ' + line.strip())
+          print('RCTAppDependencyProvider.mm first 40 lines:')
+          for i, line in enumerate(content.split('\n')[:40], 1):
+              print(f'  {i}: {line}')
 
-          # Change <ReactCodegen/X.h> -> "X.h": avoids modulemap lookup
           original = content
           content = re.sub(
               r'#import\s+<ReactCodegen/([^>]+\.h)>',
@@ -233,7 +240,7 @@
                   f.write(content)
               print('OK: Patched — ReactCodegen/ imports changed to relative')
           else:
-              print('INFO: No <ReactCodegen/X.h> imports found')
+              print('INFO: No <ReactCodegen/X.h> imports found (already relative or absent)')
           PYEOF
 
           echo ""
@@ -243,7 +250,6 @@
 
           generated_dir = 'ios/build/generated/ios'
 
-          # Collect ALL relative imports from every .mm and .h in generated_dir
           all_relative_imports = set()
           for fname in sorted(os.listdir(generated_dir)):
               if not (fname.endswith('.mm') or fname.endswith('.h')):
@@ -254,56 +260,113 @@
                       fc = fh.read()
                   all_relative_imports.update(re.findall(r'#import\s+"([^"]+\.h)"', fc))
               except Exception as e:
-                  print('Skip ' + fname + ': ' + str(e))
+                  print(f'Skip {fname}: {e}')
 
           print('All relative imports found (and status):')
           for h in sorted(all_relative_imports):
               present = 'OK' if os.path.exists(os.path.join(generated_dir, h)) else 'MISSING'
-              print('  [' + present + '] ' + h)
+              print(f'  [{present}] {h}')
 
-          pods_reactcodegen = 'ios/Pods/Headers/Public/ReactCodegen'
           search_paths = [
-              pods_reactcodegen,
+              'ios/Pods/Headers/Public/ReactCodegen',
               'ios/Pods/Headers/Public/React-RCTAppDelegate',
               'ios/Pods/Headers/Private/React-RCTAppDelegate',
+              'ios/Pods/Headers/Public/React-Core',
+              'node_modules/expo-modules-core/ios',
               'node_modules/react-native/Libraries/AppDelegate',
-              'node_modules/react-native/React/AppDelegate',
           ]
+
+          STUBS = {
+              'RCTDependencyProvider.h': (
+                  '#pragma once\n'
+                  '#import <Foundation/Foundation.h>\n'
+                  '\n'
+                  '@protocol RCTComponentViewProtocol;\n'
+                  '@protocol RCTModuleProvider;\n'
+                  '@class RCTModuleProviders;\n'
+                  '@class RCTThirdPartyComponentsProvider;\n'
+                  '@class RCTUnstableModulesRequiringMainQueueSetupProvider;\n'
+                  '\n'
+                  '@protocol RCTDependencyProvider <NSObject>\n'
+                  '@optional\n'
+                  '- (NSArray<NSString *> *)moduleClassNamesToSkip;\n'
+                  '@end\n'
+              ),
+              'RCTThirdPartyComponentsProvider.h': (
+                  '#pragma once\n'
+                  '#import <Foundation/Foundation.h>\n'
+                  '\n'
+                  '@protocol RCTComponentViewProtocol;\n'
+                  '\n'
+                  'typedef id<RCTComponentViewProtocol> _Nonnull (^RNCViewFactory)(void);\n'
+                  '\n'
+                  '@interface RCTThirdPartyComponentsProvider : NSObject\n'
+                  '+ (NSDictionary<NSString *, RNCViewFactory> *)thirdPartyFabricComponents;\n'
+                  '@end\n'
+              ),
+              'RCTModulesConformingToProtocolsProvider.h': (
+                  '#pragma once\n'
+                  '#import <Foundation/Foundation.h>\n'
+                  '\n'
+                  '@protocol RCTModuleProvider <NSObject>\n'
+                  '@optional\n'
+                  '- (Class)moduleClass;\n'
+                  '@end\n'
+                  '\n'
+                  '@interface RCTModuleProviders : NSObject\n'
+                  '@end\n'
+                  '\n'
+                  '@interface RCTUnstableModulesRequiringMainQueueSetupProvider : NSObject\n'
+                  '@end\n'
+              ),
+          }
 
           for header_name in sorted(all_relative_imports):
               target = os.path.join(generated_dir, header_name)
-              if os.path.exists(target):
+              if os.path.exists(target) and os.path.getsize(target) > 20:
                   continue
 
               found = False
               for sp in search_paths:
-                  candidate = os.path.join(sp, header_name)
-                  if os.path.exists(candidate):
+                  candidate = os.path.join(sp, os.path.basename(header_name))
+                  if os.path.exists(candidate) and os.path.getsize(candidate) > 20:
+                      os.makedirs(os.path.dirname(target), exist_ok=True)
                       shutil.copy(candidate, target)
-                      print('OK: Copied ' + header_name + ' from ' + sp)
+                      print(f'OK: Copied {header_name} from {sp}')
                       found = True
                       break
 
               if not found:
                   result = subprocess.run(
-                      ['find', 'ios/Pods/Headers', '-name', header_name],
+                      ['find', 'ios/Pods/Headers', '-name', os.path.basename(header_name)],
                       capture_output=True, text=True
                   )
-                  if result.stdout.strip():
-                      src = result.stdout.strip().split('\n')[0]
-                      shutil.copy(src, target)
-                      print('OK: Found and copied ' + header_name + ' from ' + src)
+                  for src in (result.stdout.strip().split('\n') if result.stdout.strip() else []):
+                      if src and os.path.exists(src) and os.path.getsize(src) > 20:
+                          os.makedirs(os.path.dirname(target), exist_ok=True)
+                          shutil.copy(src, target)
+                          print(f'OK: Found+copied {header_name} from {src}')
+                          found = True
+                          break
+
+              if not found:
+                  base = os.path.basename(header_name)
+                  if base in STUBS:
+                      stub = STUBS[base]
+                      label = 'targeted'
                   else:
-                      # Stubs tailored to known protocols
-                      if 'DependencyProvider' in header_name:
-                          stub = '#pragma once\n#import <Foundation/Foundation.h>\n@protocol RCTDependencyProvider <NSObject>\n- (NSArray<NSString *> *)moduleClassNamesToSkip;\n@end\n'
-                      elif 'ThirdPartyComponents' in header_name:
-                          stub = '#pragma once\n#import <Foundation/Foundation.h>\n'
-                      else:
-                          stub = '// Auto-stub\n#pragma once\n#import <Foundation/Foundation.h>\n'
-                      with open(target, 'w') as fh:
-                          fh.write(stub)
-                      print('WARNING: Stub created for ' + header_name)
+                      stub = f'// Auto-stub\n#pragma once\n#import <Foundation/Foundation.h>\n'
+                      label = 'minimal'
+                  os.makedirs(os.path.dirname(target), exist_ok=True)
+                  with open(target, 'w') as fh:
+                      fh.write(stub)
+                  print(f'WARNING: {label} stub created for {header_name}')
+
+          print('\nFinal header status:')
+          for h in sorted(all_relative_imports):
+              p = os.path.join(generated_dir, h)
+              sz = os.path.getsize(p) if os.path.exists(p) else 0
+              print(f'  [{"OK" if sz > 20 else "MISSING/EMPTY"} {sz}B] {h}')
           PYEOF
 
           echo ""
@@ -329,8 +392,6 @@
               exit(0)
           with open(mmap_path) as f:
               content = f.read()
-          print('Modulemap before update:')
-          print(content[:600])
           existing = set(re.findall(r'header\s+"([^"]+)"', content))
           new_hdrs = []
           for fn in sorted(os.listdir(pods_dir)):
@@ -342,18 +403,14 @@
                   content = content[:idx] + '\n'.join(new_hdrs) + '\n' + content[idx:]
                   with open(mmap_path, 'w') as f:
                       f.write(content)
-                  print('OK: Added ' + str(len(new_hdrs)) + ' headers to modulemap')
-                  for h in new_hdrs:
-                      print('  + ' + h.strip())
-              else:
-                  print('WARNING: No closing brace in modulemap')
+                  print(f'OK: Added {len(new_hdrs)} headers to modulemap')
           else:
               print('OK: Modulemap already up to date')
           PYEOF
 
           echo ""
-          echo "=== Final PODS_REACTCODEGEN contents ==="
-          ls "$PODS_REACTCODEGEN/" 2>/dev/null
+          echo "=== Final GENERATED_DIR top-level .h ==="
+          ls "$GENERATED_DIR"/*.h 2>/dev/null
 
       - name: Set up code signing
         script: |
