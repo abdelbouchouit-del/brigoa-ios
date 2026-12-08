@@ -67,6 +67,54 @@
           print('OK: EXJSIConversions.mm patched — createFromUtf16 removed')
           PYEOF
 
+      - name: Patch expo-modules-core — ExpoViewShadowNode + YGDisplayContents compat
+        script: |
+          python3 - << 'PYEOF'
+          import sys
+
+          filepath = 'node_modules/expo-modules-core/common/cpp/fabric/ExpoViewShadowNode.cpp'
+          try:
+              with open(filepath, 'r') as f:
+                  content = f.read()
+          except FileNotFoundError:
+              print('ExpoViewShadowNode.cpp not found — skipping')
+              sys.exit(0)
+
+          # Guard YGDisplayContents and ForceFlattenView with #ifdef
+          # These symbols don't exist in the Pods-installed Yoga version for RN 0.76.5
+          old_block = (
+              '  if (YGNodeStyleGetDisplay(&yogaNode_) == YGDisplayContents) {\n'
+              '    auto it = viewProps.propsMap.find("disableForceFlatten");\n'
+              '    bool disableForceFlatten = (it != viewProps.propsMap.end()) ? it->second.getBool() : false;\n'
+              '    \n'
+              '    if (disableForceFlatten) {\n'
+              '      traits_.unset(react::ShadowNodeTraits::Trait::ForceFlattenView);\n'
+              '    }\n'
+              '  }'
+          )
+
+          new_block = (
+              '#ifdef YGDisplayContents\n'
+              '  if (YGNodeStyleGetDisplay(&yogaNode_) == YGDisplayContents) {\n'
+              '    auto it = viewProps.propsMap.find("disableForceFlatten");\n'
+              '    bool disableForceFlatten = (it != viewProps.propsMap.end()) ? it->second.getBool() : false;\n'
+              '    \n'
+              '    if (disableForceFlatten) {\n'
+              '      traits_.unset(react::ShadowNodeTraits::Trait::ForceFlattenView);\n'
+              '    }\n'
+              '  }\n'
+              '#endif'
+          )
+
+          if old_block in content:
+              content = content.replace(old_block, new_block)
+              with open(filepath, 'w') as f:
+                  f.write(content)
+              print('OK: ExpoViewShadowNode.cpp patched — YGDisplayContents/ForceFlattenView guarded with #ifdef')
+          else:
+              print('WARNING: Expected pattern not found — file may have changed or already patched, skipping')
+          PYEOF
+
       - name: Patch Podfile — fix deployment target + duplicate targets + ReactCodegen headers
         script: |
           python3 - << 'PYEOF'
