@@ -362,6 +362,14 @@
                       fh.write(stub)
                   print(f'WARNING: {label} stub created for {header_name}')
 
+          # Force-overwrite known stubs — codegen may have generated wrong signatures
+          print('\n=== FORCE OVERWRITE: Ensuring correct class method signatures ===')
+          for base, stub in STUBS.items():
+              target = os.path.join(generated_dir, base)
+              with open(target, 'w') as fh:
+                  fh.write(stub)
+              print(f'FORCED [{len(stub)}B]: {base}')
+
           print('\nFinal header status:')
           for h in sorted(all_relative_imports):
               p = os.path.join(generated_dir, h)
