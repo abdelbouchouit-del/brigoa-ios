@@ -115,6 +115,31 @@
               print('WARNING: Expected pattern not found — file may have changed or already patched, skipping')
           PYEOF
 
+      - name: Patch expo-modules-core — ExpoViewComponentDescriptor StyleSizeLength compat
+        script: |
+          python3 - << 'PYEOF'
+          import sys
+
+          filepath = 'node_modules/expo-modules-core/common/cpp/fabric/ExpoViewComponentDescriptor.cpp'
+          try:
+              with open(filepath, 'r') as f:
+                  content = f.read()
+          except FileNotFoundError:
+              print('ExpoViewComponentDescriptor.cpp not found — skipping')
+              sys.exit(0)
+
+          # Pods-installed Yoga (RN 0.76.5) only has StyleLength, not StyleSizeLength.
+          # Both have identical ::points(float) API, so replace unconditionally.
+          if 'StyleSizeLength' in content:
+              patched = content.replace('facebook::yoga::StyleSizeLength', 'facebook::yoga::StyleLength')
+              with open(filepath, 'w') as f:
+                  f.write(patched)
+              count = content.count('StyleSizeLength')
+              print(f'OK: ExpoViewComponentDescriptor.cpp patched — {count} StyleSizeLength -> StyleLength')
+          else:
+              print('OK: StyleSizeLength not present — no patch needed')
+          PYEOF
+
       - name: Patch Podfile — fix deployment target + duplicate targets + ReactCodegen headers
         script: |
           python3 - << 'PYEOF'
