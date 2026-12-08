@@ -382,6 +382,40 @@
                   f.write(before + '\n#ifdef __cplusplus\n' + after.rstrip() + '\n#endif /* __cplusplus */\n')
               print(f'OK: {filepath} wrapped with #ifdef __cplusplus')
 
+          def guard_fabric_imports_by_pattern(filepath, description):
+              """Guard ALL react/renderer/ imports in umbrella file (Fabric C++ component specs)"""
+              if not os.path.exists(filepath):
+                  print(f'WARNING: {filepath} not found — skipping')
+                  return
+              with open(filepath) as f:
+                  content = f.read()
+              original = content
+              all_lines = content.splitlines(keepends=True)
+              lines_out = []
+              for i, line in enumerate(all_lines):
+                  stripped = line.strip()
+                  is_fabric = (
+                      stripped.startswith('#import "react/renderer/') or
+                      stripped.startswith('#include "react/renderer/') or
+                      stripped.startswith('#include <react/renderer/')
+                  )
+                  if is_fabric:
+                      already = (i > 0 and all_lines[i-1].strip() == '#ifdef __cplusplus')
+                      if not already:
+                          lines_out.append('#ifdef __cplusplus\n')
+                          lines_out.append(line)
+                          lines_out.append('#endif\n')
+                          print(f'  guarded fabric: {stripped}')
+                          continue
+                  lines_out.append(line)
+              content = ''.join(lines_out)
+              if content != original:
+                  with open(filepath, 'w') as f:
+                      f.write(content)
+                  print(f'OK: {description} patched')
+              else:
+                  print(f'OK: {description} — already patched or no react/renderer/ imports')
+
           def guard_cpp_includes(filepath):
               if not os.path.exists(filepath):
                   print(f'WARNING: {filepath} not found — skipping')
@@ -461,6 +495,16 @@
           # 5 — RCTAppDependencyProvider.h (generated): guard C++ ReactCodegen includes
           print('\n=== 5: RCTAppDependencyProvider.h (generated) ===')
           guard_cpp_includes('ios/build/generated/ios/RCTAppDependencyProvider.h')
+
+          # 6 — ReactCodegen-umbrella.h: guard ALL react/renderer/ Fabric component imports
+          # Chain that failed in Build #66: ReactCodegen-umbrella.h:21 ->
+          #   react/renderer/components/RNCWebViewSpec/ComponentDescriptors.h ->
+          #   React-Fabric C++ (memory, mutex...) -> Folly -> DoubleConversion (namespace errors)
+          print('\n=== 6: ReactCodegen-umbrella.h react/renderer/ Fabric imports ===')
+          guard_fabric_imports_by_pattern(
+              'ios/Pods/Headers/Public/ReactCodegen/ReactCodegen-umbrella.h',
+              'ReactCodegen-umbrella.h react/renderer/ Fabric imports'
+          )
 
           PYEOF
 
