@@ -67,6 +67,34 @@
           print('OK: EXJSIConversions.mm patched — createFromUtf16 removed')
           PYEOF
 
+      - name: Patch expo — EXAppDelegateWrapper remove RCTReactNativeFactoryDelegate (unavailable in Pods module)
+        script: |
+          python3 - << 'PYEOF'
+          import sys
+
+          filepath = 'node_modules/expo/ios/AppDelegates/EXAppDelegateWrapper.h'
+          try:
+              with open(filepath, 'r') as f:
+                  content = f.read()
+          except FileNotFoundError:
+              print('EXAppDelegateWrapper.h not found — skipping')
+              sys.exit(0)
+
+          # RCTReactNativeFactoryDelegate is not available as a Pods module header when building
+          # the Expo ObjC module. EXAppDelegateWrapper is deprecated (removed in SDK 55) and
+          # uses message forwarding anyway — removing the protocol conformance is safe.
+          old = '@interface EXAppDelegateWrapper : NSObject <UIApplicationDelegate, UISceneDelegate, RCTReactNativeFactoryDelegate>'
+          new = '@interface EXAppDelegateWrapper : NSObject <UIApplicationDelegate, UISceneDelegate>'
+
+          if old in content:
+              patched = content.replace(old, new)
+              with open(filepath, 'w') as f:
+                  f.write(patched)
+              print('OK: EXAppDelegateWrapper.h patched — removed RCTReactNativeFactoryDelegate conformance')
+          else:
+              print('OK: RCTReactNativeFactoryDelegate not in conformance list — no patch needed')
+          PYEOF
+
       - name: Patch expo-modules-core — EXJSIInstaller RCTRuntimeExecutor missing import
         script: |
           python3 - << 'PYEOF'
