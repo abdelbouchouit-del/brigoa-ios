@@ -51,7 +51,7 @@
                       result.append(replacement)
                       replaced = True
               elif in_call:
-                  if ');' in line:
+                  if ';' in line:
                       in_call = False
                       result.append(replacement)
                       replaced = True
@@ -182,35 +182,109 @@
             || (echo "ERROR: SWIFT_ENABLE_EXPLICIT_MODULES fix missing" && exit 1)
 
       - name: Install CocoaPods dependencies
-        script: cd ios && pod install --repo-update
+        script: |
+          echo "Removing cached Pods to force fresh install + RN codegen..."
+          rm -rf ios/Pods
+          cd ios && pod install --repo-update
 
-      - name: Fix generated iOS headers (after pod install)
+      - name: Fix generated iOS headers + patch RCTAppDependencyProvider.mm
         script: |
           GENERATED_DIR="ios/build/generated/ios"
           PODS_REACTCODEGEN="ios/Pods/Headers/Public/ReactCodegen"
           mkdir -p "$PODS_REACTCODEGEN"
 
-          echo "=== Generated files ==="
-          ls "$GENERATED_DIR/" 2>/dev/null || echo "EMPTY"
-
-          # RCTAppDependencyProvider.h uses #import "RCTDependencyProvider.h" (relative)
-          # so the file must exist in the same generated directory
-          TARGET="$GENERATED_DIR/RCTDependencyProvider.h"
-          if [ ! -f "$TARGET" ]; then
-            FOUND=$(find ios/Pods/Headers -name "RCTDependencyProvider.h" 2>/dev/null | head -1)
-            if [ -n "$FOUND" ]; then
-              cp "$FOUND" "$TARGET"
-              echo "OK: RCTDependencyProvider.h copied from Pods to $GENERATED_DIR"
-            else
-              printf '#pragma once\n#import <Foundation/Foundation.h>\n@protocol RCTDependencyProvider <NSObject>\n- (NSArray<NSString *> *)moduleClassNamesToSkip;\n@end\n' > "$TARGET"
-              echo "OK: RCTDependencyProvider.h stub created in $GENERATED_DIR"
-            fi
-          else
-            echo "OK: RCTDependencyProvider.h already present"
-          fi
+          echo "=== Diagnostic: GENERATED_DIR ==="
+          ls -la "$GENERATED_DIR/" 2>/dev/null || echo "EMPTY"
 
           echo ""
-          echo "=== Copying generated headers to Pods/Headers/Public/ReactCodegen/ ==="
+          echo "=== Diagnostic: PODS_REACTCODEGEN ==="
+          ls -la "$PODS_REACTCODEGEN/" 2>/dev/null || echo "EMPTY"
+
+          echo ""
+          echo "=== STEP 1: Patch RCTAppDependencyProvider.mm — use relative imports ==="
+          python3 - << 'PYEOF'
+          import re, os, subprocess, shutil
+
+          generated_dir = 'ios/build/generated/ios'
+          mm_file = generated_dir + '/RCTAppDependencyProvider.mm'
+
+          if not os.path.exists(mm_file):
+              print('RCTAppDependencyProvider.mm not found — skipping')
+              exit(0)
+
+          with open(mm_file, 'r') as f:
+              content = f.read()
+
+          print('Original imports:')
+          for i, line in enumerate(content.split('\n')[:25], 1):
+              if '#import' in line or '#include' in line:
+                  print('  line ' + str(i) + ': ' + line.strip())
+
+          # Change <ReactCodegen/X.h> -> "X.h": avoids modulemap lookup
+          original = content
+          content = re.sub(
+              r'#import\s+<ReactCodegen/([^>]+\.h)>',
+              lambda m: '#import "' + m.group(1) + '"',
+              content
+          )
+
+          if content != original:
+              with open(mm_file, 'w') as f:
+                  f.write(content)
+              print('OK: Patched — ReactCodegen/ framework imports changed to relative')
+          else:
+              print('INFO: No <ReactCodegen/X.h> imports found — no patch needed')
+
+          print('')
+          print('Relative imports now in use:')
+          relative_imports = re.findall(r'#import\s+"([^"]+\.h)"', content)
+          for h in relative_imports:
+              print('  ' + h)
+
+          print('')
+          print('=== STEP 2: Ensure all referenced headers exist in GENERATED_DIR ===')
+
+          pods_reactcodegen = 'ios/Pods/Headers/Public/ReactCodegen'
+          search_paths = [
+              pods_reactcodegen,
+              'ios/Pods/Headers/Public/React-RCTAppDelegate',
+              'ios/Pods/Headers/Private/React-RCTAppDelegate',
+              'node_modules/react-native/Libraries/AppDelegate',
+              'node_modules/react-native/React/AppDelegate',
+          ]
+
+          for header_name in relative_imports:
+              target = os.path.join(generated_dir, header_name)
+              if os.path.exists(target):
+                  print('OK: ' + header_name + ' already in GENERATED_DIR')
+                  continue
+
+              found = False
+              for sp in search_paths:
+                  candidate = os.path.join(sp, header_name)
+                  if os.path.exists(candidate):
+                      shutil.copy(candidate, target)
+                      print('OK: Copied ' + header_name + ' from ' + sp)
+                      found = True
+                      break
+
+              if not found:
+                  result = subprocess.run(
+                      ['find', 'ios/Pods/Headers', '-name', header_name],
+                      capture_output=True, text=True
+                  )
+                  if result.stdout.strip():
+                      src = result.stdout.strip().split('\n')[0]
+                      shutil.copy(src, target)
+                      print('OK: Found and copied ' + header_name + ' from ' + src)
+                  else:
+                      print('WARNING: ' + header_name + ' not found — creating minimal stub')
+                      with open(target, 'w') as f:
+                          f.write('// Auto-stub\n#pragma once\n#import <Foundation/Foundation.h>\n')
+          PYEOF
+
+          echo ""
+          echo "=== STEP 3: Copy GENERATED_DIR headers to PODS_REACTCODEGEN ==="
           if ls "$GENERATED_DIR"/*.h 1>/dev/null 2>&1; then
             for h in "$GENERATED_DIR"/*.h; do
               fname=$(basename "$h")
@@ -222,18 +296,18 @@
           fi
 
           echo ""
-          echo "=== Updating ReactCodegen modulemap with copied headers ==="
+          echo "=== STEP 4: Update ReactCodegen modulemap ==="
           python3 - << 'PYEOF'
           import re, os
           pods_dir = 'ios/Pods/Headers/Public/ReactCodegen'
           mmap_path = pods_dir + '/ReactCodegen.modulemap'
           if not os.path.exists(mmap_path):
-              print('No ReactCodegen.modulemap at ' + mmap_path + ' — skipping modulemap update')
+              print('No ReactCodegen.modulemap — skipping')
               exit(0)
           with open(mmap_path) as f:
               content = f.read()
-          print('Modulemap content before update:')
-          print(content[:800])
+          print('Modulemap before update:')
+          print(content[:600])
           existing = set(re.findall(r'header\s+"([^"]+)"', content))
           new_hdrs = []
           for fn in sorted(os.listdir(pods_dir)):
@@ -245,17 +319,17 @@
                   content = content[:idx] + '\n'.join(new_hdrs) + '\n' + content[idx:]
                   with open(mmap_path, 'w') as f:
                       f.write(content)
-                  print('OK: Added ' + str(len(new_hdrs)) + ' headers to ReactCodegen modulemap')
+                  print('OK: Added ' + str(len(new_hdrs)) + ' headers to modulemap')
                   for h in new_hdrs:
                       print('  + ' + h.strip())
               else:
-                  print('WARNING: No closing brace in modulemap — cannot update')
+                  print('WARNING: No closing brace in modulemap')
           else:
-              print('OK: All headers already in modulemap (or modulemap uses different format)')
+              print('OK: Modulemap already up to date')
           PYEOF
 
           echo ""
-          echo "=== ReactCodegen public headers final list ==="
+          echo "=== Final PODS_REACTCODEGEN contents ==="
           ls "$PODS_REACTCODEGEN/" 2>/dev/null
 
       - name: Set up code signing
