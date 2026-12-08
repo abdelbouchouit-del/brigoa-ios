@@ -298,10 +298,8 @@
                   '\n'
                   '@protocol RCTComponentViewProtocol;\n'
                   '\n'
-                  'typedef id<RCTComponentViewProtocol> _Nonnull (^RNCViewFactory)(void);\n'
-                  '\n'
                   '@interface RCTThirdPartyComponentsProvider : NSObject\n'
-                  '+ (NSDictionary<NSString *, RNCViewFactory> *)thirdPartyFabricComponents;\n'
+                  '+ (NSDictionary<NSString *, Class<RCTComponentViewProtocol>> *)thirdPartyFabricComponents;\n'
                   '@end\n'
               ),
               'RCTModulesConformingToProtocolsProvider.h': (
@@ -314,9 +312,11 @@
                   '@end\n'
                   '\n'
                   '@interface RCTModuleProviders : NSObject\n'
+                  '+ (NSArray<id<RCTModuleProvider>> *)moduleProviders;\n'
                   '@end\n'
                   '\n'
                   '@interface RCTUnstableModulesRequiringMainQueueSetupProvider : NSObject\n'
+                  '+ (NSArray<Class> *)modules;\n'
                   '@end\n'
               ),
           }
