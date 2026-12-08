@@ -312,11 +312,11 @@
                   '@end\n'
                   '\n'
                   '@interface RCTModuleProviders : NSObject\n'
-                  '+ (NSArray<id<RCTModuleProvider>> *)moduleProviders;\n'
+                  '@property (class, nonatomic, readonly) NSArray<id<RCTModuleProvider>> *moduleProviders;\n'
                   '@end\n'
                   '\n'
                   '@interface RCTUnstableModulesRequiringMainQueueSetupProvider : NSObject\n'
-                  '+ (NSArray<Class> *)modules;\n'
+                  '@property (class, nonatomic, readonly) NSArray<Class> *modules;\n'
                   '@end\n'
               ),
           }
@@ -448,6 +448,11 @@
           fi
           SCHEME=$(basename "${WORKSPACE%.xcworkspace}")
           echo "workspace=$WORKSPACE  scheme=$SCHEME"
+
+          echo "=== Clearing DerivedData + ModuleCache to prevent stale cached modules ==="
+          rm -rf ~/Library/Developer/Xcode/DerivedData/BRIGOAI-* 2>/dev/null || true
+          rm -rf ~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex/ 2>/dev/null || true
+          echo "DerivedData cleared"
 
           xcodebuild \
             -workspace "$WORKSPACE" \
