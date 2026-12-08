@@ -277,6 +277,27 @@
           ]
 
           STUBS = {
+              'RCTModuleProviders.h': (
+                  '#pragma once\n'
+                  '#import <Foundation/Foundation.h>\n'
+                  '\n'
+                  '@protocol RCTModuleProvider <NSObject>\n'
+                  '@optional\n'
+                  '- (Class)moduleClass;\n'
+                  '@end\n'
+                  '\n'
+                  '@interface RCTModuleProviders : NSObject\n'
+                  '@property (class, nonatomic, readonly) NSArray<id<RCTModuleProvider>> *moduleProviders;\n'
+                  '@end\n'
+              ),
+              'RCTUnstableModulesRequiringMainQueueSetupProvider.h': (
+                  '#pragma once\n'
+                  '#import <Foundation/Foundation.h>\n'
+                  '\n'
+                  '@interface RCTUnstableModulesRequiringMainQueueSetupProvider : NSObject\n'
+                  '@property (class, nonatomic, readonly) NSArray<Class> *modules;\n'
+                  '@end\n'
+              ),
               'RCTDependencyProvider.h': (
                   '#pragma once\n'
                   '#import <Foundation/Foundation.h>\n'
