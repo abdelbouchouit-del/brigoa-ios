@@ -19,7 +19,8 @@ workflows:
     scripts:
       - name: Install npm dependencies
         script: |
-          # Clear npm cache to avoid stale react-native (older versions lack RCTReactNativeFactory)
+          # Remove node_modules to ensure fresh install on any machine (stale cache = wrong expo version)
+          rm -rf node_modules
           npm cache clean --force
           npm install --legacy-peer-deps
 
@@ -461,14 +462,14 @@ workflows:
 
           STUB_WRITERS = {
               'RCTArchConfiguratorProtocol.h': lambda: make_stub('RCTArchConfiguratorProtocol.h', [
-                  '#import <React/RCTConvert.h>',
-                  '#import <UIKit/UIKit.h>',
+                  '#pragma once',
+                  '#import <Foundation/Foundation.h>',
                   'NS_ASSUME_NONNULL_BEGIN',
                   '@protocol RCTArchConfiguratorProtocol',
-                  '- (BOOL)turboModuleEnabled __attribute__((deprecated("Use RCTIsNewArchEnabled instead")));',
-                  '- (BOOL)fabricEnabled __attribute__((deprecated("Use RCTIsNewArchEnabled instead")));',
-                  '- (BOOL)bridgelessEnabled __attribute__((deprecated("Use RCTIsNewArchEnabled instead")));',
-                  '- (BOOL)newArchEnabled __attribute__((deprecated("Use RCTIsNewArchEnabled instead")));',
+                  '- (BOOL)turboModuleEnabled;',
+                  '- (BOOL)fabricEnabled;',
+                  '- (BOOL)bridgelessEnabled;',
+                  '- (BOOL)newArchEnabled;',
                   '@end',
                   'NS_ASSUME_NONNULL_END',
               ]),
@@ -497,12 +498,12 @@ workflows:
                   'NS_ASSUME_NONNULL_END',
               ]),
               'RCTUIConfiguratorProtocol.h': lambda: make_stub('RCTUIConfiguratorProtocol.h', [
-                  '#import <React/RCTConvert.h>',
+                  '#pragma once',
                   '#import <UIKit/UIKit.h>',
                   '@class RCTRootView;',
                   'NS_ASSUME_NONNULL_BEGIN',
                   '@protocol RCTUIConfiguratorProtocol',
-                  '- (RCTColorSpace)defaultColorSpace;',
+                  '- (NSInteger)defaultColorSpace;',
                   '- (void)customizeRootView:(RCTRootView *)rootView;',
                   '- (UIViewController *)createRootViewController;',
                   '- (void)setRootView:(UIView *)rootView toRootViewController:(UIViewController *)rootViewController;',
@@ -510,40 +511,27 @@ workflows:
                   'NS_ASSUME_NONNULL_END',
               ]),
               'RCTReactNativeFactory.h': lambda: make_stub('RCTReactNativeFactory.h', [
-                  '#import <React/RCTBridgeDelegate.h>',
-                  '#import <React/RCTConvert.h>',
+                  '// codemagic-bridge: minimal stub — NO <React/...> imports',
+                  '// Forward declarations only to avoid module compilation failures (ObjC modular mode)',
+                  '#pragma once',
+                  '#import <Foundation/Foundation.h>',
                   '#import <UIKit/UIKit.h>',
-                  '#import "RCTArchConfiguratorProtocol.h"',
-                  '#import "RCTDependencyProvider.h"',
-                  '#import "RCTJSRuntimeConfiguratorProtocol.h"',
-                  '#import "RCTRootViewFactory.h"',
-                  '#import "RCTUIConfiguratorProtocol.h"',
-                  '#if defined(__cplusplus)',
-                  '#import <React/RCTComponentViewFactory.h>',
-                  '#import <ReactCommon/RCTHost.h>',
-                  '#import <ReactCommon/RCTTurboModuleManager.h>',
-                  '#endif',
                   '@class RCTBridge;',
-                  '@protocol RCTComponentViewProtocol;',
+                  '@class RCTRootViewFactory;',
                   '@class RCTSurfacePresenterBridgeAdapter;',
+                  '@protocol RCTBridgeDelegate;',
+                  '@protocol RCTArchConfiguratorProtocol;',
+                  '@protocol RCTDependencyProvider;',
+                  '@protocol RCTJSRuntimeConfiguratorProtocol;',
+                  '@protocol RCTUIConfiguratorProtocol;',
                   'NS_ASSUME_NONNULL_BEGIN',
                   'typedef NS_ENUM(NSInteger, RCTReleaseLevel) { Canary, Experimental, Stable };',
                   '@protocol RCTReactNativeFactoryDelegate <',
-                  '    RCTBridgeDelegate,',
-                  '    RCTUIConfiguratorProtocol,',
-                  '#if defined(__cplusplus)',
-                  '    RCTHostDelegate,',
-                  '    RCTTurboModuleManagerDelegate,',
-                  '    RCTComponentViewFactoryComponentProvider,',
-                  '#endif',
-                  '    RCTJSRuntimeConfiguratorProtocol,',
-                  '    RCTArchConfiguratorProtocol>',
+                  '    RCTBridgeDelegate, RCTArchConfiguratorProtocol,',
+                  '    RCTJSRuntimeConfiguratorProtocol, RCTUIConfiguratorProtocol>',
                   '- (NSURL *__nullable)bundleURL;',
-                  '@property (nonatomic, strong) id<RCTDependencyProvider> dependencyProvider;',
                   '@optional',
-                  '- (RCTBridge *)createBridgeWithDelegate:(id<RCTBridgeDelegate>)delegate launchOptions:(NSDictionary *)launchOptions;',
-                  '- (UIView *)createRootViewWithBridge:(RCTBridge *)bridge moduleName:(NSString *)moduleName initProps:(NSDictionary *)initProps;',
-                  '- (NSDictionary<NSString *, Class<RCTComponentViewProtocol>> *)thirdPartyFabricComponents;',
+                  '- (id __nullable)dependencyProvider;',
                   '@end',
                   '@interface RCTReactNativeFactory : NSObject',
                   '- (instancetype)initWithDelegate:(id<RCTReactNativeFactoryDelegate>)delegate;',
@@ -553,7 +541,6 @@ workflows:
                   '- (void)startReactNativeWithModuleName:(NSString *)moduleName inWindow:(UIWindow *_Nullable)window initialProperties:(NSDictionary *_Nullable)initialProperties launchOptions:(NSDictionary *_Nullable)launchOptions;',
                   '@property (nonatomic, nullable) RCTBridge *bridge;',
                   '@property (nonatomic, strong, nonnull) RCTRootViewFactory *rootViewFactory;',
-                  '@property (nonatomic, nullable) RCTSurfacePresenterBridgeAdapter *bridgeAdapter;',
                   '@property (nonatomic, weak) id<RCTReactNativeFactoryDelegate> delegate;',
                   '@end',
                   'NS_ASSUME_NONNULL_END',
@@ -595,33 +582,38 @@ workflows:
               'node_modules/react-native/Libraries/AppDelegate',
           ]
 
+          # Always use minimal stubs for these headers — copying the real file causes
+          # <React/...> framework imports that poison ObjC modular compilation context
+          FORCE_STUB = {'RCTReactNativeFactory.h', 'RCTDefaultReactNativeFactoryDelegate.h'}
+
           def get_or_stub_header(h):
               dst = os.path.join('ios/react_modmap', h)
-              for src_base in SEARCH_BASES:
-                  src = os.path.join(src_base, h)
-                  if os.path.exists(src):
-                      shutil.copy(src, dst)
-                      print(f'OK: copied {h} from {src_base}')
-                      return True
-              # Fallback: find anywhere in ios/Pods
-              r = subprocess.run(['find', 'ios/Pods', '-name', h, '-type', 'f'],
-                                 capture_output=True, text=True)
-              for line in r.stdout.strip().split('\n'):
-                  line = line.strip()
-                  if line and os.path.exists(line):
-                      shutil.copy(line, dst)
-                      print(f'OK: found+copied {h} via find in ios/Pods: {line}')
-                      return True
-              # Fallback: find anywhere in node_modules/react-native
-              r2 = subprocess.run(['find', 'node_modules/react-native', '-name', h, '-type', 'f'],
-                                  capture_output=True, text=True)
-              for line in r2.stdout.strip().split('\n'):
-                  line = line.strip()
-                  if line and os.path.exists(line):
-                      shutil.copy(line, dst)
-                      print(f'OK: found+copied {h} via find in node_modules/react-native: {line}')
-                      return True
-              # Last resort: write inline stub
+              if h not in FORCE_STUB:
+                  for src_base in SEARCH_BASES:
+                      src = os.path.join(src_base, h)
+                      if os.path.exists(src):
+                          shutil.copy(src, dst)
+                          print(f'OK: copied {h} from {src_base}')
+                          return True
+                  # Fallback: find anywhere in ios/Pods
+                  r = subprocess.run(['find', 'ios/Pods', '-name', h, '-type', 'f'],
+                                     capture_output=True, text=True)
+                  for line in r.stdout.strip().split('\n'):
+                      line = line.strip()
+                      if line and os.path.exists(line):
+                          shutil.copy(line, dst)
+                          print(f'OK: found+copied {h} via find in ios/Pods: {line}')
+                          return True
+                  # Fallback: find anywhere in node_modules/react-native
+                  r2 = subprocess.run(['find', 'node_modules/react-native', '-name', h, '-type', 'f'],
+                                      capture_output=True, text=True)
+                  for line in r2.stdout.strip().split('\n'):
+                      line = line.strip()
+                      if line and os.path.exists(line):
+                          shutil.copy(line, dst)
+                          print(f'OK: found+copied {h} via find in node_modules/react-native: {line}')
+                          return True
+              # Write inline stub (always for FORCE_STUB headers, last resort for others)
               if h in STUB_WRITERS:
                   STUB_WRITERS[h]()
                   return True
