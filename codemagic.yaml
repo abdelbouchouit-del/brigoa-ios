@@ -402,8 +402,8 @@
               def is_cpp_header(import_path):
                   if import_path in checked_cache:
                       return checked_cache[import_path]
-                  # Pattern 1: react/renderer/ — always C++ (Fabric component specs)
-                  if 'react/renderer/' in import_path:
+                  # Pattern 1: react/renderer/ and react/bridging/ — always C++ (Fabric + JSI bridging)
+                  if 'react/renderer/' in import_path or 'react/bridging/' in import_path:
                       checked_cache[import_path] = True
                       return True
                   # Pattern 2: *JSI.h — always C++ (JSI C++ API wrappers)
@@ -528,14 +528,23 @@
           print('\n=== 5: RCTAppDependencyProvider.h (generated) ===')
           guard_cpp_includes('ios/build/generated/ios/RCTAppDependencyProvider.h')
 
-          # 6 — ReactCodegen-umbrella.h: guard ALL react/renderer/ Fabric component imports
-          # Chain that failed in Build #66: ReactCodegen-umbrella.h:21 ->
-          #   react/renderer/components/RNCWebViewSpec/ComponentDescriptors.h ->
-          #   React-Fabric C++ (memory, mutex...) -> Folly -> DoubleConversion (namespace errors)
-          print('\n=== 6: ReactCodegen-umbrella.h react/renderer/ Fabric imports ===')
+          # 6 — ReactCodegen-umbrella.h: guard ALL C++ imports (content-scan approach)
+          # Covers: react/renderer/, *JSI.h, rnasyncstorage, RNCWebViewSpec, etc.
+          print('\n=== 6: ReactCodegen-umbrella.h C++ imports ===')
           guard_fabric_imports_by_pattern(
               'ios/Pods/Headers/Public/ReactCodegen/ReactCodegen-umbrella.h',
-              'ReactCodegen-umbrella.h react/renderer/ Fabric imports'
+              'ReactCodegen-umbrella.h C++ imports'
+          )
+
+          # 7 — ReactCommon-umbrella.h: guard react/bridging/ C++ imports
+          # Chain that failed in Build #69: FBReactNativeSpecJSI.h:12 ->
+          #   ReactCommon/TurboModule.h -> ReactCommon module build ->
+          #   ReactCommon-umbrella.h:13 -> react/bridging/Array.h -> react/bridging/Base.h ->
+          #   jsi/jsi.h:10 -> #include <cassert> -> error (C++ stdlib not in module build paths)
+          print('\n=== 7: ReactCommon-umbrella.h react/bridging/ C++ imports ===')
+          guard_fabric_imports_by_pattern(
+              'ios/Pods/Headers/Public/ReactCommon/ReactCommon-umbrella.h',
+              'ReactCommon-umbrella.h react/bridging/ C++ imports'
           )
 
           PYEOF
