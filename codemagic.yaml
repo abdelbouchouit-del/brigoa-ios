@@ -810,6 +810,46 @@
           fi
 
           echo ""
+          echo "=== STEP 3b: Re-wrap *JSI.h files in PODS (overwritten by STEP 3 cp) ==="
+          python3 - << 'PYEOF'
+          import os, re
+          WRAP_SENTINEL = '/* codemagic-cpp-guard */'
+
+          def wrap_cpp_header(filepath):
+              if not os.path.exists(filepath):
+                  print(f'WARNING: {filepath} not found')
+                  return
+              with open(filepath) as f:
+                  content = f.read()
+              if WRAP_SENTINEL in content:
+                  print(f'OK already wrapped: {filepath}')
+                  return
+              content = re.sub(r'\n#ifndef __cplusplus\n#error[^\n]*\n#endif\n', '\n', content)
+              m = re.search(r'(#pragma once\s*\n)', content)
+              if not m:
+                  print(f'WARNING: No #pragma once in {filepath}')
+                  return
+              before = content[:m.end()]
+              after  = content[m.end():]
+              if not after.strip():
+                  print(f'OK empty after pragma: {filepath}')
+                  return
+              with open(filepath, 'w') as f:
+                  f.write(before + '\n#ifdef __cplusplus ' + WRAP_SENTINEL + '\n' + after.rstrip() + '\n#endif /* __cplusplus */\n')
+              print(f'OK wrapped: {filepath}')
+
+          # STEP 3 above does cp GENERATED_DIR/*.h → PODS without -n (overwrites).
+          # Re-apply wraps to all *JSI.h in PODS (and also in GENERATED_DIR for consistency).
+          for d in ('ios/Pods/Headers/Public/ReactCodegen', 'ios/build/generated/ios'):
+              if not os.path.isdir(d):
+                  print(f'Skip (not found): {d}')
+                  continue
+              for fname in sorted(os.listdir(d)):
+                  if fname.endswith('JSI.h'):
+                      wrap_cpp_header(os.path.join(d, fname))
+          PYEOF
+
+          echo ""
           echo "=== STEP 4: Update ReactCodegen modulemap ==="
           python3 - << 'PYEOF'
           import re, os
