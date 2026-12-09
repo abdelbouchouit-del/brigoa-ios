@@ -437,91 +437,83 @@
       - name: Create React_RCTAppDelegate module map + patch Swift imports
         script: |
           python3 - << 'PYEOF'
-          import os, sys
+          import os, sys, shutil
 
-          # ── 1: Create custom module.modulemap for React_RCTAppDelegate ──────────────
-          # Root cause of Build #77-#79 failures:
-          #   ExpoReactNativeFactory.swift does `import React` but RCTReactNativeFactory,
-          #   RCTReleaseLevel, RCTReactNativeFactoryDelegate are in React-RCTAppDelegate pod,
-          #   not in the React (React-Core) module.  `import React` does NOT expose them.
+          # Root cause confirmed by Build #80:
+          #   module.modulemap referenced headers at ios/Pods/Headers/Public/React-RCTAppDelegate/
+          #   but those headers are NOT installed there after pod install (pod cache restored, no
+          #   public header copy to Pods/Headers/Public/).
           #
-          # Fix:
-          #   a) Create a module map declaring module React_RCTAppDelegate with ONLY the
-          #      two safe headers needed (all C++ in those headers is #ifdef __cplusplus guarded).
-          #   b) Add ios/react_modmap/ to Expo SWIFT_INCLUDE_PATHS (done in Podfile patch step).
-          #   c) Patch Swift files to `import React_RCTAppDelegate` AFTER `import React`.
-          #      (Keep `import React` — many other types like RCTRootViewFactory come from it.)
-          #
-          # NOTE: Build #77 mistake was REPLACING `import React` — this broke all React-Core types.
-          #       Build #79 tried umbrella.h bridging (ObjC-only mechanism, doesn't expose types
-          #       to Swift via `import React`).  This module map is the correct Swift approach.
+          # Fix: copy headers directly from node_modules/react-native/Libraries/AppDelegate/
+          #   (node_modules is NEVER wiped by expo prebuild --clean, so headers always exist there).
+          #   module.modulemap uses LOCAL filenames — resolved relative to ios/react_modmap/ dir.
+          #   Local #import "..." within those headers also resolve in the same directory.
+          #   <React/...> framework imports resolve via Expo HEADER_SEARCH_PATHS (CocoaPods xcconfig).
 
           os.makedirs('ios/react_modmap', exist_ok=True)
           sentinel = 'codemagic-bridge'
-          modmap_path = 'ios/react_modmap/module.modulemap'
 
-          if os.path.exists(modmap_path):
-              with open(modmap_path) as f:
-                  existing = f.read()
-              if sentinel in existing:
-                  print(f'OK: {modmap_path} already created')
+          # ── 1: Copy headers from react-native source ────────────────────────────────
+          src_dir = 'node_modules/react-native/Libraries/AppDelegate'
+          # Copy all transitive deps needed by RCTReactNativeFactory.h and RCTDefaultReactNativeFactoryDelegate.h
+          headers_to_copy = [
+              'RCTArchConfiguratorProtocol.h',
+              'RCTDefaultReactNativeFactoryDelegate.h',
+              'RCTDependencyProvider.h',
+              'RCTJSRuntimeConfiguratorProtocol.h',
+              'RCTReactNativeFactory.h',
+              'RCTRootViewFactory.h',
+              'RCTUIConfiguratorProtocol.h',
+          ]
+          for h in headers_to_copy:
+              src = os.path.join(src_dir, h)
+              dst = os.path.join('ios/react_modmap', h)
+              if os.path.exists(src):
+                  shutil.copy(src, dst)
+                  print(f'OK: copied {h}')
               else:
-                  print(f'WARNING: {modmap_path} exists without sentinel — overwriting')
+                  print(f'ERROR: {src} not found — cannot build module', file=sys.stderr)
+                  sys.exit(1)
 
-          # Relative paths from ios/react_modmap/ → ios/Pods/Headers/Public/React-RCTAppDelegate/
-          # All C++ in these headers is behind #ifdef __cplusplus — safe for ObjC module compilation.
+          # ── 2: Write module.modulemap with local header filenames ───────────────────
+          # Paths are relative to ios/react_modmap/ — headers are co-located so local includes work.
           modmap_content = '\n'.join([
-              '// codemagic-bridge: React_RCTAppDelegate module for Expo Swift files',
-              '// Provides RCTReactNativeFactory, RCTReleaseLevel, RCTReactNativeFactoryDelegate,',
-              '// RCTDefaultReactNativeFactoryDelegate to ExpoReactNativeFactory.swift.',
+              f'// {sentinel}: React_RCTAppDelegate module for Expo Swift files',
+              '// Headers copied from node_modules/react-native/Libraries/AppDelegate/',
+              '// (node_modules is never wiped by expo prebuild --clean)',
               'module React_RCTAppDelegate {',
-              '  header "../Pods/Headers/Public/React-RCTAppDelegate/RCTReactNativeFactory.h"',
-              '  header "../Pods/Headers/Public/React-RCTAppDelegate/RCTDefaultReactNativeFactoryDelegate.h"',
+              '  header "RCTReactNativeFactory.h"',
+              '  header "RCTDefaultReactNativeFactoryDelegate.h"',
               '  export *',
               '}',
               '',
           ])
+          modmap_path = 'ios/react_modmap/module.modulemap'
           with open(modmap_path, 'w') as f:
               f.write(modmap_content)
-          print(f'OK: Created {modmap_path}')
-          print(f'    Content:\n{modmap_content}')
+          print(f'OK: {modmap_path} written:')
+          print(modmap_content)
 
-          # Verify the headers exist where the module map points
-          rct_factory = 'ios/Pods/Headers/Public/React-RCTAppDelegate/RCTReactNativeFactory.h'
-          rct_delegate = 'ios/Pods/Headers/Public/React-RCTAppDelegate/RCTDefaultReactNativeFactoryDelegate.h'
-          for h in [rct_factory, rct_delegate]:
-              if os.path.exists(h):
-                  print(f'  [OK] header exists: {h}')
-              else:
-                  print(f'  [WARNING] header NOT found: {h}')
-                  print(f'            (module compilation will fail at build time if missing)')
-
-          # ── 2: Patch ExpoReactNativeFactory.swift ───────────────────────────────────
+          # ── 3: Patch Swift files — add import React_RCTAppDelegate after import React ──
           swift_files = [
               'node_modules/expo/ios/AppDelegates/ExpoReactNativeFactory.swift',
               'node_modules/expo/ios/AppDelegates/ExpoReactNativeFactoryDelegate.swift',
           ]
-
           for path in swift_files:
               if not os.path.exists(path):
                   print(f'WARNING: {path} not found — skipping')
                   continue
-
               with open(path, 'r') as f:
                   content = f.read()
-
               if 'import React_RCTAppDelegate' in content:
                   print(f'OK: {path} already patched')
                   continue
-
-              # Add `import React_RCTAppDelegate` immediately after `import React`
-              # Keep `import React` — it provides RCTRootViewFactory, RCTBundleURLBlock etc.
               if 'import React\n' in content:
                   patched = content.replace('import React\n',
                                             'import React\nimport React_RCTAppDelegate\n', 1)
                   with open(path, 'w') as f:
                       f.write(patched)
-                  print(f'OK: {path} — added `import React_RCTAppDelegate`')
+                  print(f'OK: {path} — added import React_RCTAppDelegate')
               else:
                   print(f'WARNING: "import React" not found in {path} — skipping')
           PYEOF
