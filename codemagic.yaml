@@ -383,10 +383,9 @@
               print(f'OK: {filepath} wrapped with #ifdef __cplusplus')
 
           def guard_fabric_imports_by_pattern(filepath, description):
-              """Guard ALL C++ imports in umbrella file:
-              - react/renderer/ Fabric component specs (C++)
-              - *JSI.h JSI wrappers (always C++)
-              - rnasyncstorage/rnasyncstorage.h + rnasyncstorageJSI.h (have #error guard)
+              """Guard ALL C++ imports in umbrella file.
+              Strategy: scan actual file content for #error guard instead of pattern-matching names.
+              Also covers known-always-C++ patterns: react/renderer/ and *JSI.h.
               """
               if not os.path.exists(filepath):
                   print(f'WARNING: {filepath} not found — skipping')
@@ -396,27 +395,50 @@
               original = content
               all_lines = content.splitlines(keepends=True)
               lines_out = []
+              umbrella_dir = os.path.dirname(filepath)
+              checked_cache = {}
+              import re as _re
+
+              def is_cpp_header(import_path):
+                  if import_path in checked_cache:
+                      return checked_cache[import_path]
+                  # Pattern 1: react/renderer/ — always C++ (Fabric component specs)
+                  if 'react/renderer/' in import_path:
+                      checked_cache[import_path] = True
+                      return True
+                  # Pattern 2: *JSI.h — always C++ (JSI C++ API wrappers)
+                  if import_path.endswith('JSI.h'):
+                      checked_cache[import_path] = True
+                      return True
+                  # Pattern 3: read actual file and detect #error Obj-C++ guard
+                  full_path = os.path.join(umbrella_dir, import_path)
+                  if os.path.exists(full_path):
+                      try:
+                          with open(full_path) as fh:
+                              snippet = fh.read(800)
+                          result = '#error This file must be compiled as Obj-C++' in snippet
+                          checked_cache[import_path] = result
+                          if result:
+                              print(f'  detected #error guard in: {import_path}')
+                          return result
+                      except Exception:
+                          pass
+                  checked_cache[import_path] = False
+                  return False
+
               for i, line in enumerate(all_lines):
                   stripped = line.strip()
-                  is_cpp = (
-                      # Pattern 1: react/renderer/ Fabric C++ component specs
-                      stripped.startswith('#import "react/renderer/') or
-                      stripped.startswith('#include "react/renderer/') or
-                      stripped.startswith('#include <react/renderer/') or
-                      # Pattern 2: *JSI.h — JSI wrappers are always C++ (use JSI C++ API)
-                      (stripped.startswith('#import ') and stripped.endswith('JSI.h"')) or
-                      (stripped.startswith('#import ') and stripped.endswith("JSI.h'>")) or
-                      # Pattern 3: rnasyncstorage — has "#error This file must be compiled as Obj-C++"
-                      (stripped.startswith('#import ') and 'rnasyncstorage' in stripped.lower())
-                  )
-                  if is_cpp:
-                      already = (i > 0 and all_lines[i-1].strip() == '#ifdef __cplusplus')
-                      if not already:
-                          lines_out.append('#ifdef __cplusplus\n')
-                          lines_out.append(line)
-                          lines_out.append('#endif\n')
-                          print(f'  guarded cpp: {stripped}')
-                          continue
+                  m = _re.search(r'#(?:import|include)\s+[<"]([^>"]+\.h)[>"]', stripped)
+                  if m:
+                      import_path = m.group(1)
+                      if is_cpp_header(import_path):
+                          already = (i > 0 and all_lines[i-1].strip() == '#ifdef __cplusplus')
+                          if not already:
+                              lines_out.append('#ifdef __cplusplus\n')
+                              lines_out.append(line)
+                              lines_out.append('#endif\n')
+                              print(f'  guarded: {stripped}')
+                              continue
                   lines_out.append(line)
               content = ''.join(lines_out)
               if content != original:
@@ -424,7 +446,7 @@
                       f.write(content)
                   print(f'OK: {description} patched')
               else:
-                  print(f'OK: {description} — already patched or no C++ imports')
+                  print(f'OK: {description} — already clean or no C++ imports')
 
           def guard_cpp_includes(filepath):
               if not os.path.exists(filepath):
