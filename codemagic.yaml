@@ -494,12 +494,17 @@
           print(f'OK: {modmap_path} written:')
           print(modmap_content)
 
-          # ── 3: Patch Swift files — add import React_RCTAppDelegate after import React ──
+          # ── 3: Patch Swift files — add import React_RCTAppDelegate ──────────────────
+          # Three files need patching, each with a different trigger import:
+          #   ExpoReactNativeFactory.swift        → trigger: 'import React'
+          #   ExpoReactNativeFactoryDelegate.swift → trigger: 'import React'
+          #   ExpoAppDelegate.swift               → trigger: 'import ReactAppDependencyProvider'
           swift_files = [
-              'node_modules/expo/ios/AppDelegates/ExpoReactNativeFactory.swift',
-              'node_modules/expo/ios/AppDelegates/ExpoReactNativeFactoryDelegate.swift',
+              ('node_modules/expo/ios/AppDelegates/ExpoReactNativeFactory.swift',      'import React\n'),
+              ('node_modules/expo/ios/AppDelegates/ExpoReactNativeFactoryDelegate.swift', 'import React\n'),
+              ('node_modules/expo/ios/AppDelegates/ExpoAppDelegate.swift',             'import ReactAppDependencyProvider\n'),
           ]
-          for path in swift_files:
+          for path, trigger in swift_files:
               if not os.path.exists(path):
                   print(f'WARNING: {path} not found — skipping')
                   continue
@@ -508,14 +513,13 @@
               if 'import React_RCTAppDelegate' in content:
                   print(f'OK: {path} already patched')
                   continue
-              if 'import React\n' in content:
-                  patched = content.replace('import React\n',
-                                            'import React\nimport React_RCTAppDelegate\n', 1)
+              if trigger in content:
+                  patched = content.replace(trigger, trigger + 'import React_RCTAppDelegate\n', 1)
                   with open(path, 'w') as f:
                       f.write(patched)
-                  print(f'OK: {path} — added import React_RCTAppDelegate')
+                  print(f'OK: {path} — added import React_RCTAppDelegate after {trigger.strip()}')
               else:
-                  print(f'WARNING: "import React" not found in {path} — skipping')
+                  print(f'WARNING: trigger "{trigger.strip()}" not found in {path} — skipping')
           PYEOF
 
       - name: Patch Pods umbrella — guard C++ (JSI/Fabric) headers for Obj-C module compat
