@@ -403,19 +403,23 @@
               # - RCTReleaseLevel (enum)
               # - RCTDefaultReactNativeFactoryDelegate (superclass of ExpoReactNativeFactoryDelegate)
               # All defined in React-RCTAppDelegate pod headers.
-              additional = '''
-#ifdef __OBJC__
-// codemagic-patch: React-RCTAppDelegate bridging for ExpoReactNativeFactory.swift
-// Without USE_FRAMEWORKS, Expo.podspec does not add React-RCTAppDelegate header search paths.
-// We import directly so Swift can find RCTReactNativeFactory, RCTReactNativeFactoryDelegate, etc.
-#if __has_include("RCTReactNativeFactory.h")
-  #import "RCTReactNativeFactory.h"
-#endif
-#if __has_include("RCTDefaultReactNativeFactoryDelegate.h")
-  #import "RCTDefaultReactNativeFactoryDelegate.h"
-#endif
-#endif
-'''
+              # Build the C bridging content as a Python list to avoid YAML indentation issues
+              # (non-indented lines in a triple-quote break YAML block scalar parsing)
+              additional = '\n'.join([
+                  '',
+                  '#ifdef __OBJC__',
+                  '// codemagic-patch: React-RCTAppDelegate bridging for ExpoReactNativeFactory.swift',
+                  '// Without USE_FRAMEWORKS, Expo.podspec does not add React-RCTAppDelegate header search paths.',
+                  '// We import directly so Swift can find RCTReactNativeFactory, etc.',
+                  '#if __has_include("RCTReactNativeFactory.h")',
+                  '  #import "RCTReactNativeFactory.h"',
+                  '#endif',
+                  '#if __has_include("RCTDefaultReactNativeFactoryDelegate.h")',
+                  '  #import "RCTDefaultReactNativeFactoryDelegate.h"',
+                  '#endif',
+                  '#endif',
+                  '',
+              ])
               patched = content + additional
               with open(umbrella_path, 'w') as f:
                   f.write(patched)
