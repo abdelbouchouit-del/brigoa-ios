@@ -560,6 +560,22 @@
               'ReactCommon-umbrella.h react/bridging/ C++ imports'
           )
 
+          # 8 — TurboModule.h: wrap body with #ifdef __cplusplus
+          # FBReactNativeSpecJSI.h:12 does #include <ReactCommon/TurboModule.h> via angle brackets
+          # This triggers a ReactCommon module build in ObjC mode where <memory> is unavailable.
+          # Wrapping TurboModule.h makes it safe: in ObjC module build context its body is skipped;
+          # in ObjC++ context (textual fallback) __cplusplus IS defined so <memory> works.
+          print('\n=== 8: TurboModule.h direct wrap ===')
+          wrap_cpp_header('ios/Pods/Headers/Public/ReactCommon/ReactCommon/TurboModule.h')
+
+          # 9 — react/bridging/Bridging.h: wrap body with #ifdef __cplusplus
+          # FBReactNativeSpecJSI.h:13 does #include <react/bridging/Bridging.h> via angle brackets.
+          # Same mechanism as TurboModule.h: bypass umbrella guards, trigger ObjC module build.
+          # Bridging.h includes react/bridging/Array.h, Base.h etc which all use C++ STL.
+          # Wrapping Bridging.h stops the cascade in ObjC context.
+          print('\n=== 9: react/bridging/Bridging.h direct wrap ===')
+          wrap_cpp_header('ios/Pods/Headers/Public/ReactCommon/react/bridging/Bridging.h')
+
           PYEOF
 
       - name: Fix generated iOS headers + patch RCTAppDependencyProvider.mm
