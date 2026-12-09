@@ -1,6 +1,6 @@
 workflows:
   ios-production:
-    name: BRI GO AI — iOS Production & TestFlight
+    name: BRI GO AI â€” iOS Production & TestFlight
     instance_type: mac_mini_m2
     max_build_duration: 120
 
@@ -23,7 +23,7 @@ workflows:
       - name: Expo prebuild (clean)
         script: npx expo prebuild --clean --platform ios
 
-      - name: Patch EXJSIConversions — createFromUtf16 compat
+      - name: Patch EXJSIConversions â€” createFromUtf16 compat
         script: |
           python3 - << 'PYEOF'
           import sys
@@ -32,11 +32,11 @@ workflows:
               with open(filepath, 'r') as f:
                   lines = f.readlines()
           except FileNotFoundError:
-              print('EXJSIConversions.mm not found — skipping')
+              print('EXJSIConversions.mm not found â€” skipping')
               sys.exit(0)
 
           if not any('createFromUtf16' in l for l in lines):
-              print('OK: createFromUtf16 not present — no patch needed')
+              print('OK: createFromUtf16 not present â€” no patch needed')
               sys.exit(0)
 
           replacement = '  return jsi::String::createFromUtf8(runtime, (const uint8_t *)[value UTF8String], [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);\n'
@@ -59,15 +59,15 @@ workflows:
                   result.append(line)
 
           if not replaced:
-              print('WARNING: pattern not replaced — check file format')
+              print('WARNING: pattern not replaced â€” check file format')
               sys.exit(1)
 
           with open(filepath, 'w') as f:
               f.writelines(result)
-          print('OK: EXJSIConversions.mm patched — createFromUtf16 removed')
+          print('OK: EXJSIConversions.mm patched â€” createFromUtf16 removed')
           PYEOF
 
-      - name: Patch expo — EXAppDelegateWrapper remove RCTReactNativeFactoryDelegate (unavailable in Pods module)
+      - name: Patch expo â€” EXAppDelegateWrapper remove RCTReactNativeFactoryDelegate (unavailable in Pods module)
         script: |
           python3 - << 'PYEOF'
           import sys
@@ -77,12 +77,12 @@ workflows:
               with open(filepath, 'r') as f:
                   content = f.read()
           except FileNotFoundError:
-              print('EXAppDelegateWrapper.h not found — skipping')
+              print('EXAppDelegateWrapper.h not found â€” skipping')
               sys.exit(0)
 
           # RCTReactNativeFactoryDelegate is not available as a Pods module header when building
           # the Expo ObjC module. EXAppDelegateWrapper is deprecated (removed in SDK 55) and
-          # uses message forwarding anyway — removing the protocol conformance is safe.
+          # uses message forwarding anyway â€” removing the protocol conformance is safe.
           old = '@interface EXAppDelegateWrapper : NSObject <UIApplicationDelegate, UISceneDelegate, RCTReactNativeFactoryDelegate>'
           new = '@interface EXAppDelegateWrapper : NSObject <UIApplicationDelegate, UISceneDelegate>'
 
@@ -90,12 +90,12 @@ workflows:
               patched = content.replace(old, new)
               with open(filepath, 'w') as f:
                   f.write(patched)
-              print('OK: EXAppDelegateWrapper.h patched — removed RCTReactNativeFactoryDelegate conformance')
+              print('OK: EXAppDelegateWrapper.h patched â€” removed RCTReactNativeFactoryDelegate conformance')
           else:
-              print('OK: RCTReactNativeFactoryDelegate not in conformance list — no patch needed')
+              print('OK: RCTReactNativeFactoryDelegate not in conformance list â€” no patch needed')
           PYEOF
 
-      - name: Patch expo-modules-core — EXJSIInstaller RCTRuntimeExecutor missing import
+      - name: Patch expo-modules-core â€” EXJSIInstaller RCTRuntimeExecutor missing import
         script: |
           python3 - << 'PYEOF'
           import sys
@@ -105,7 +105,7 @@ workflows:
               with open(filepath, 'r') as f:
                   content = f.read()
           except FileNotFoundError:
-              print('EXJSIInstaller.mm not found — skipping')
+              print('EXJSIInstaller.mm not found â€” skipping')
               sys.exit(0)
 
           # EXJSIInstaller.h only forward-declares RCTRuntimeExecutor (@class RCTRuntimeExecutor;)
@@ -121,17 +121,17 @@ workflows:
           )
 
           if '#import <ReactCommon/RCTRuntimeExecutor.h>' in content:
-              print('OK: RCTRuntimeExecutor import already present — no patch needed')
+              print('OK: RCTRuntimeExecutor import already present â€” no patch needed')
           elif marker in content:
               patched = content.replace(marker, new_block, 1)
               with open(filepath, 'w') as f:
                   f.write(patched)
-              print('OK: EXJSIInstaller.mm patched — added RCTRuntimeExecutor import')
+              print('OK: EXJSIInstaller.mm patched â€” added RCTRuntimeExecutor import')
           else:
               print('WARNING: Expected marker not found in EXJSIInstaller.mm')
           PYEOF
 
-      - name: Patch expo-modules-core — ExpoViewShadowNode + YGDisplayContents compat
+      - name: Patch expo-modules-core â€” ExpoViewShadowNode + YGDisplayContents compat
         script: |
           python3 - << 'PYEOF'
           import sys
@@ -141,7 +141,7 @@ workflows:
               with open(filepath, 'r') as f:
                   content = f.read()
           except FileNotFoundError:
-              print('ExpoViewShadowNode.cpp not found — skipping')
+              print('ExpoViewShadowNode.cpp not found â€” skipping')
               sys.exit(0)
 
           # Guard YGDisplayContents and ForceFlattenView with #ifdef
@@ -174,12 +174,12 @@ workflows:
               content = content.replace(old_block, new_block)
               with open(filepath, 'w') as f:
                   f.write(content)
-              print('OK: ExpoViewShadowNode.cpp patched — YGDisplayContents/ForceFlattenView guarded with #ifdef')
+              print('OK: ExpoViewShadowNode.cpp patched â€” YGDisplayContents/ForceFlattenView guarded with #ifdef')
           else:
-              print('WARNING: Expected pattern not found — file may have changed or already patched, skipping')
+              print('WARNING: Expected pattern not found â€” file may have changed or already patched, skipping')
           PYEOF
 
-      - name: Patch expo-modules-core — ExpoViewComponentDescriptor StyleSizeLength compat
+      - name: Patch expo-modules-core â€” ExpoViewComponentDescriptor StyleSizeLength compat
         script: |
           python3 - << 'PYEOF'
           import sys
@@ -189,7 +189,7 @@ workflows:
               with open(filepath, 'r') as f:
                   content = f.read()
           except FileNotFoundError:
-              print('ExpoViewComponentDescriptor.cpp not found — skipping')
+              print('ExpoViewComponentDescriptor.cpp not found â€” skipping')
               sys.exit(0)
 
           # Pods-installed Yoga (RN 0.76.5) only has StyleLength, not StyleSizeLength.
@@ -199,12 +199,12 @@ workflows:
               with open(filepath, 'w') as f:
                   f.write(patched)
               count = content.count('StyleSizeLength')
-              print(f'OK: ExpoViewComponentDescriptor.cpp patched — {count} StyleSizeLength -> StyleLength')
+              print(f'OK: ExpoViewComponentDescriptor.cpp patched â€” {count} StyleSizeLength -> StyleLength')
           else:
-              print('OK: StyleSizeLength not present — no patch needed')
+              print('OK: StyleSizeLength not present â€” no patch needed')
           PYEOF
 
-      - name: Patch Expo.podspec — React-RCTAppDelegate header_search_paths (static libs mode)
+      - name: Patch Expo.podspec â€” React-RCTAppDelegate header_search_paths (static libs mode)
         script: |
           python3 - << 'PYEOF'
           import sys
@@ -246,10 +246,10 @@ workflows:
 
           with open(podspec_path, 'w') as f:
               f.write(content)
-          print('OK: Expo.podspec patched — React-RCTAppDelegate added to header_search_paths')
+          print('OK: Expo.podspec patched â€” React-RCTAppDelegate added to header_search_paths')
           PYEOF
 
-      - name: Patch Podfile — fix deployment target + duplicate targets + ReactCodegen headers
+      - name: Patch Podfile â€” fix deployment target + duplicate targets + ReactCodegen headers
         script: |
           python3 - << 'PYEOF'
           with open('ios/Podfile', 'r') as f:
@@ -446,7 +446,7 @@ workflows:
           #
           # Fix: copy headers directly from node_modules/react-native/Libraries/AppDelegate/
           #   (node_modules is NEVER wiped by expo prebuild --clean, so headers always exist there).
-          #   module.modulemap uses LOCAL filenames — resolved relative to ios/react_modmap/ dir.
+          #   module.modulemap uses LOCAL filenames â€” resolved relative to ios/react_modmap/ dir.
           #   Local #import "..." within those headers also resolve in the same directory.
           #   <React/...> framework imports resolve via Expo HEADER_SEARCH_PATHS (CocoaPods xcconfig).
 
@@ -457,7 +457,7 @@ workflows:
           # Prefer Pods/Headers/Public (fully installed by pod install --repo-update).
           # Fall back to node_modules for any header not found in Pods.
           # Only the 2 headers in module.modulemap are REQUIRED (exit on miss).
-          # Other headers (included by the required ones) are optional — the HEADER_SEARCH_PATHS
+          # Other headers (included by the required ones) are optional â€” the HEADER_SEARCH_PATHS
           # from CocoaPods xcconfig covers them when they aren't co-located.
 
           pods_dir = 'ios/Pods/Headers/Public/React-RCTAppDelegate'
@@ -472,10 +472,10 @@ workflows:
                       print(f'OK: copied {h} from {src_base}')
                       return True
               if required:
-                  print(f'ERROR: {h} not found in Pods or node_modules — cannot build module', file=sys.stderr)
+                  print(f'ERROR: {h} not found in Pods or node_modules â€” cannot build module', file=sys.stderr)
                   sys.exit(1)
               else:
-                  print(f'INFO: {h} not found — HEADER_SEARCH_PATHS will cover includes')
+                  print(f'INFO: {h} not found â€” HEADER_SEARCH_PATHS will cover includes')
               return False
 
           # Required: directly listed in module.modulemap
@@ -493,7 +493,7 @@ workflows:
               copy_header(h, required=False)
 
           # -- 2: Write module.modulemap with local header filenames -------------------
-          # Paths are relative to ios/react_modmap/ — headers are co-located so local includes work.
+          # Paths are relative to ios/react_modmap/ â€” headers are co-located so local includes work.
           modmap_content = '\n'.join([
               f'// {sentinel}: React_RCTAppDelegate module for Expo Swift files',
               '// Headers copied from node_modules/react-native/Libraries/AppDelegate/',
@@ -511,7 +511,7 @@ workflows:
           print(f'OK: {modmap_path} written:')
           print(modmap_content)
 
-          # -- 3: Patch Swift files — add import React_RCTAppDelegate ------------------
+          # -- 3: Patch Swift files â€” add import React_RCTAppDelegate ------------------
           # Three files need patching, each with a different trigger import:
           #   ExpoReactNativeFactory.swift        ? trigger: 'import React'
           #   ExpoReactNativeFactoryDelegate.swift ? trigger: 'import React'
@@ -523,7 +523,7 @@ workflows:
           ]
           for path, trigger in swift_files:
               if not os.path.exists(path):
-                  print(f'WARNING: {path} not found — skipping')
+                  print(f'WARNING: {path} not found â€” skipping')
                   continue
               with open(path, 'r') as f:
                   content = f.read()
@@ -534,19 +534,19 @@ workflows:
                   patched = content.replace(trigger, trigger + 'import React_RCTAppDelegate\n', 1)
                   with open(path, 'w') as f:
                       f.write(patched)
-                  print(f'OK: {path} — added import React_RCTAppDelegate after {trigger.strip()}')
+                  print(f'OK: {path} â€” added import React_RCTAppDelegate after {trigger.strip()}')
               else:
-                  print(f'WARNING: trigger "{trigger.strip()}" not found in {path} — skipping')
+                  print(f'WARNING: trigger "{trigger.strip()}" not found in {path} â€” skipping')
           PYEOF
 
-      - name: Patch Pods umbrella — guard C++ (JSI/Fabric) headers for Obj-C module compat
+      - name: Patch Pods umbrella â€” guard C++ (JSI/Fabric) headers for Obj-C module compat
         script: |
           python3 - << 'PYEOF'
           import os, re
 
           def guard_imports_in_umbrella(filepath, cpp_headers, description):
               if not os.path.exists(filepath):
-                  print(f'WARNING: {filepath} not found — skipping')
+                  print(f'WARNING: {filepath} not found â€” skipping')
                   return
               with open(filepath) as f:
                   content = f.read()
@@ -572,7 +572,7 @@ workflows:
                       f.write(content)
                   print(f'OK: {description} patched')
               else:
-                  print(f'OK: {description} — already patched or header not found')
+                  print(f'OK: {description} â€” already patched or header not found')
 
           WRAP_SENTINEL = '/* codemagic-cpp-guard */'
 
@@ -584,7 +584,7 @@ workflows:
               the old check to falsely detect them as already-wrapped and skip patching.
               """
               if not os.path.exists(filepath):
-                  print(f'WARNING: {filepath} not found — skipping')
+                  print(f'WARNING: {filepath} not found â€” skipping')
                   return
               with open(filepath) as f:
                   content = f.read()
@@ -599,7 +599,7 @@ workflows:
               before = content[:m.end()]
               after  = content[m.end():]
               if not after.strip():
-                  print(f'OK: {filepath} empty after pragma — skipping')
+                  print(f'OK: {filepath} empty after pragma â€” skipping')
                   return
               with open(filepath, 'w') as f:
                   f.write(before + '\n#ifdef __cplusplus ' + WRAP_SENTINEL + '\n' + after.rstrip() + '\n#endif /* __cplusplus */\n')
@@ -611,7 +611,7 @@ workflows:
               Also covers known-always-C++ patterns: react/renderer/ and *JSI.h.
               """
               if not os.path.exists(filepath):
-                  print(f'WARNING: {filepath} not found — skipping')
+                  print(f'WARNING: {filepath} not found â€” skipping')
                   return
               with open(filepath) as f:
                   content = f.read()
@@ -625,11 +625,11 @@ workflows:
               def is_cpp_header(import_path):
                   if import_path in checked_cache:
                       return checked_cache[import_path]
-                  # Pattern 1: react/renderer/ and react/bridging/ — always C++ (Fabric + JSI bridging)
+                  # Pattern 1: react/renderer/ and react/bridging/ â€” always C++ (Fabric + JSI bridging)
                   if 'react/renderer/' in import_path or 'react/bridging/' in import_path:
                       checked_cache[import_path] = True
                       return True
-                  # Pattern 2: *JSI.h — always C++ (JSI C++ API wrappers)
+                  # Pattern 2: *JSI.h â€” always C++ (JSI C++ API wrappers)
                   if import_path.endswith('JSI.h'):
                       checked_cache[import_path] = True
                       return True
@@ -682,11 +682,11 @@ workflows:
                       f.write(content)
                   print(f'OK: {description} patched')
               else:
-                  print(f'OK: {description} — already clean or no C++ imports')
+                  print(f'OK: {description} â€” already clean or no C++ imports')
 
           def guard_cpp_includes(filepath):
               if not os.path.exists(filepath):
-                  print(f'WARNING: {filepath} not found — skipping')
+                  print(f'WARNING: {filepath} not found â€” skipping')
                   return
               with open(filepath) as f:
                   content = f.read()
@@ -711,9 +711,9 @@ workflows:
                       f.write(content)
                   print(f'OK: {filepath} patched')
               else:
-                  print(f'OK: {filepath} — no C++ includes found')
+                  print(f'OK: {filepath} â€” no C++ includes found')
 
-          # 1 — ExpoModulesCore.h umbrella: guard JSI + Fabric (C++) imports
+          # 1 â€” ExpoModulesCore.h umbrella: guard JSI + Fabric (C++) imports
           # Chain that failed: .m file -> @import Expo -> ExpoModulesCore.h:43 -> EXJSIInstaller.h
           # -> (New Arch chain) -> ReactAppDependencyProvider -> ReactCodegen -> FBReactNativeSpec.h -> #error
           print('\n=== 1: ExpoModulesCore.h umbrella ===')
@@ -744,7 +744,7 @@ workflows:
               'ExpoModulesCore.h umbrella'
           )
 
-          # 2 — ReactCodegen-umbrella.h: guard FBReactNativeSpec (C++) imports
+          # 2 â€” ReactCodegen-umbrella.h: guard FBReactNativeSpec (C++) imports
           print('\n=== 2: ReactCodegen-umbrella.h ===')
           guard_imports_in_umbrella(
               'ios/Pods/Headers/Public/ReactCodegen/ReactCodegen-umbrella.h',
@@ -752,19 +752,19 @@ workflows:
               'ReactCodegen-umbrella.h'
           )
 
-          # 3 — FBReactNativeSpec.h: wrap entire C++ body with #ifdef __cplusplus
+          # 3 â€” FBReactNativeSpec.h: wrap entire C++ body with #ifdef __cplusplus
           print('\n=== 3: FBReactNativeSpec.h ===')
           wrap_cpp_header('ios/Pods/Headers/Public/ReactCodegen/FBReactNativeSpec/FBReactNativeSpec.h')
 
-          # 4 — FBReactNativeSpecJSI.h: wrap entire C++ body with #ifdef __cplusplus
+          # 4 â€” FBReactNativeSpecJSI.h: wrap entire C++ body with #ifdef __cplusplus
           print('\n=== 4: FBReactNativeSpecJSI.h ===')
           wrap_cpp_header('ios/Pods/Headers/Public/ReactCodegen/FBReactNativeSpecJSI.h')
 
-          # 5 — RCTAppDependencyProvider.h (generated): guard C++ ReactCodegen includes
+          # 5 â€” RCTAppDependencyProvider.h (generated): guard C++ ReactCodegen includes
           print('\n=== 5: RCTAppDependencyProvider.h (generated) ===')
           guard_cpp_includes('ios/build/generated/ios/RCTAppDependencyProvider.h')
 
-          # 6 — ReactCodegen-umbrella.h: guard ALL C++ imports (content-scan approach)
+          # 6 â€” ReactCodegen-umbrella.h: guard ALL C++ imports (content-scan approach)
           # Covers: react/renderer/, *JSI.h, rnasyncstorage, RNCWebViewSpec, etc.
           print('\n=== 6: ReactCodegen-umbrella.h C++ imports ===')
           guard_fabric_imports_by_pattern(
@@ -772,7 +772,7 @@ workflows:
               'ReactCodegen-umbrella.h C++ imports'
           )
 
-          # 7 — ReactCommon-umbrella.h: guard react/bridging/ C++ imports
+          # 7 â€” ReactCommon-umbrella.h: guard react/bridging/ C++ imports
           # Chain that failed in Build #69: FBReactNativeSpecJSI.h:12 ->
           #   ReactCommon/TurboModule.h -> ReactCommon module build ->
           #   ReactCommon-umbrella.h:13 -> react/bridging/Array.h -> react/bridging/Base.h ->
@@ -783,7 +783,7 @@ workflows:
               'ReactCommon-umbrella.h react/bridging/ C++ imports'
           )
 
-          # 8 — TurboModule.h: wrap body with #ifdef __cplusplus
+          # 8 â€” TurboModule.h: wrap body with #ifdef __cplusplus
           # FBReactNativeSpecJSI.h:12 does #include <ReactCommon/TurboModule.h> via angle brackets
           # This triggers a ReactCommon module build in ObjC mode where <memory> is unavailable.
           # Wrapping TurboModule.h makes it safe: in ObjC module build context its body is skipped;
@@ -791,7 +791,7 @@ workflows:
           print('\n=== 8: TurboModule.h direct wrap ===')
           wrap_cpp_header('ios/Pods/Headers/Public/ReactCommon/ReactCommon/TurboModule.h')
 
-          # 9 — react/bridging/Bridging.h: wrap body with #ifdef __cplusplus
+          # 9 â€” react/bridging/Bridging.h: wrap body with #ifdef __cplusplus
           # FBReactNativeSpecJSI.h:13 does #include <react/bridging/Bridging.h> via angle brackets.
           # Same mechanism as TurboModule.h: bypass umbrella guards, trigger ObjC module build.
           # Bridging.h includes react/bridging/Array.h, Base.h etc which all use C++ STL.
@@ -824,7 +824,7 @@ workflows:
           fi
 
           echo ""
-          echo "=== STEP 1: Patch RCTAppDependencyProvider.mm — use relative imports ==="
+          echo "=== STEP 1: Patch RCTAppDependencyProvider.mm â€” use relative imports ==="
           python3 - << 'PYEOF'
           import re, os
 
@@ -832,7 +832,7 @@ workflows:
           mm_file = generated_dir + '/RCTAppDependencyProvider.mm'
 
           if not os.path.exists(mm_file):
-              print('RCTAppDependencyProvider.mm not found — skipping')
+              print('RCTAppDependencyProvider.mm not found â€” skipping')
               exit(0)
 
           with open(mm_file, 'r') as f:
@@ -852,13 +852,13 @@ workflows:
           if content != original:
               with open(mm_file, 'w') as f:
                   f.write(content)
-              print('OK: Patched — ReactCodegen/ imports changed to relative')
+              print('OK: Patched â€” ReactCodegen/ imports changed to relative')
           else:
               print('INFO: No <ReactCodegen/X.h> imports found (already relative or absent)')
           PYEOF
 
           echo ""
-          echo "=== STEP 2: Scan ALL .mm and .h in GENERATED_DIR — fix missing headers ==="
+          echo "=== STEP 2: Scan ALL .mm and .h in GENERATED_DIR â€” fix missing headers ==="
           python3 - << 'PYEOF'
           import re, os, subprocess, shutil
 
@@ -997,7 +997,7 @@ workflows:
                       fh.write(stub)
                   print(f'WARNING: {label} stub created for {header_name}')
 
-          # Force-overwrite known stubs — codegen may have generated wrong signatures
+          # Force-overwrite known stubs â€” codegen may have generated wrong signatures
           print('\n=== FORCE OVERWRITE: Ensuring correct class method signatures ===')
           for base, stub in STUBS.items():
               target = os.path.join(generated_dir, base)
@@ -1071,7 +1071,7 @@ workflows:
           pods_dir = 'ios/Pods/Headers/Public/ReactCodegen'
           mmap_path = pods_dir + '/ReactCodegen.modulemap'
           if not os.path.exists(mmap_path):
-              print('No ReactCodegen.modulemap — skipping')
+              print('No ReactCodegen.modulemap â€” skipping')
               exit(0)
           with open(mmap_path) as f:
               content = f.read()
