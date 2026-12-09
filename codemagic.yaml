@@ -437,42 +437,74 @@ workflows:
       - name: Create React_RCTAppDelegate module map + patch Swift imports
         script: |
           python3 - << 'PYEOF'
-          import os, sys, shutil
-
-          # Root cause confirmed by Build #80:
-          #   module.modulemap referenced headers at ios/Pods/Headers/Public/React-RCTAppDelegate/
-          #   but those headers are NOT installed there after pod install (pod cache restored, no
-          #   public header copy to Pods/Headers/Public/).
-          #
-          # Fix: copy headers directly from node_modules/react-native/Libraries/AppDelegate/
-          #   (node_modules is NEVER wiped by expo prebuild --clean, so headers always exist there).
-          #   module.modulemap uses LOCAL filenames — resolved relative to ios/react_modmap/ dir.
-          #   Local #import "..." within those headers also resolve in the same directory.
-          #   <React/...> framework imports resolve via Expo HEADER_SEARCH_PATHS (CocoaPods xcconfig).
+          import os, sys, shutil, subprocess
 
           os.makedirs('ios/react_modmap', exist_ok=True)
           sentinel = 'codemagic-bridge'
 
-          # -- 1: Copy headers for the module map --------------------------------------
-          # Prefer Pods/Headers/Public (fully installed by pod install --repo-update).
-          # Fall back to node_modules for any header not found in Pods.
-          # Only the 2 headers in module.modulemap are REQUIRED (exit on miss).
-          # Other headers (included by the required ones) are optional — the HEADER_SEARCH_PATHS
-          # from CocoaPods xcconfig covers them when they aren't co-located.
+          # -- Diagnostic: show header locations before searching ---------------------
+          print('=== Diagnostic: React-RCTAppDelegate pods headers ===')
+          for d in [
+              'ios/Pods/Headers/Public/React-RCTAppDelegate',
+              'ios/Pods/Headers/Private/React-RCTAppDelegate',
+          ]:
+              if os.path.isdir(d):
+                  files = os.listdir(d)
+                  print(f'{d}: {files if files else "EMPTY DIR"}')
+              else:
+                  print(f'{d}: NOT FOUND')
 
-          pods_dir = 'ios/Pods/Headers/Public/React-RCTAppDelegate'
-          nm_dir   = 'node_modules/react-native/Libraries/AppDelegate'
+          print('=== Diagnostic: node_modules react-native Libraries/AppDelegate .h files ===')
+          nm_appd = 'node_modules/react-native/Libraries/AppDelegate'
+          if os.path.isdir(nm_appd):
+              h_files = sorted(f for f in os.listdir(nm_appd) if f.endswith('.h'))
+              print(f'{nm_appd}: {h_files}')
+          else:
+              print(f'{nm_appd}: NOT FOUND')
+
+          # -- 1: Copy headers for the module map --------------------------------------
+          # Search strategy (in order):
+          #   1. ios/Pods/Headers/Public/React-RCTAppDelegate/
+          #   2. ios/Pods/Headers/Private/React-RCTAppDelegate/
+          #   3. node_modules/react-native/Libraries/AppDelegate/
+          #   4. find anywhere in ios/Pods/ (handles non-standard header placement)
+          #   5. find anywhere in node_modules/react-native/
+
+          SEARCH_BASES = [
+              'ios/Pods/Headers/Public/React-RCTAppDelegate',
+              'ios/Pods/Headers/Private/React-RCTAppDelegate',
+              'node_modules/react-native/Libraries/AppDelegate',
+          ]
 
           def copy_header(h, required=True):
               dst = os.path.join('ios/react_modmap', h)
-              for src_base in [pods_dir, nm_dir]:
+              for src_base in SEARCH_BASES:
                   src = os.path.join(src_base, h)
                   if os.path.exists(src):
                       shutil.copy(src, dst)
                       print(f'OK: copied {h} from {src_base}')
                       return True
+              # Fallback: find anywhere in ios/Pods
+              r = subprocess.run(['find', 'ios/Pods', '-name', h, '-type', 'f'],
+                                 capture_output=True, text=True)
+              for line in r.stdout.strip().split('\n'):
+                  line = line.strip()
+                  if line and os.path.exists(line):
+                      shutil.copy(line, dst)
+                      print(f'OK: found+copied {h} via find in ios/Pods: {line}')
+                      return True
+              # Fallback: find anywhere in node_modules/react-native
+              r2 = subprocess.run(['find', 'node_modules/react-native', '-name', h, '-type', 'f'],
+                                  capture_output=True, text=True)
+              for line in r2.stdout.strip().split('\n'):
+                  line = line.strip()
+                  if line and os.path.exists(line):
+                      shutil.copy(line, dst)
+                      print(f'OK: found+copied {h} via find in node_modules/react-native: {line}')
+                      return True
               if required:
-                  print(f'ERROR: {h} not found in Pods or node_modules — cannot build module', file=sys.stderr)
+                  print(f'ERROR: {h} not found anywhere (Pods + node_modules) — cannot build module',
+                        file=sys.stderr)
                   sys.exit(1)
               else:
                   print(f'INFO: {h} not found — HEADER_SEARCH_PATHS will cover includes')
