@@ -422,7 +422,13 @@
                               '#error This file must be compiled as Obj-C++' in snippet or
                               'react/bridging/' in snippet or
                               'include <jsi/' in snippet or
-                              'include <ReactCommon/TurboModule' in snippet
+                              'include <ReactCommon/TurboModule' in snippet or
+                              'include <memory>' in snippet or
+                              'include <vector>' in snippet or
+                              'include <string>' in snippet or
+                              'include <functional>' in snippet or
+                              'include <unordered_map>' in snippet or
+                              'include <atomic>' in snippet
                           )
                           checked_cache[import_path] = result
                           if result:
