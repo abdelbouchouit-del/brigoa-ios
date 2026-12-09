@@ -410,16 +410,23 @@
                   if import_path.endswith('JSI.h'):
                       checked_cache[import_path] = True
                       return True
-                  # Pattern 3: read actual file and detect #error Obj-C++ guard
+                  # Pattern 3: read actual file and detect C++ markers
+                  # Detects: #error Obj-C++ guard, react/bridging/ includes, <jsi/ includes
+                  # Catches wrapper/compat headers like ReactCommon/CallbackWrapper.h
                   full_path = os.path.join(umbrella_dir, import_path)
                   if os.path.exists(full_path):
                       try:
                           with open(full_path) as fh:
-                              snippet = fh.read(800)
-                          result = '#error This file must be compiled as Obj-C++' in snippet
+                              snippet = fh.read(1200)
+                          result = (
+                              '#error This file must be compiled as Obj-C++' in snippet or
+                              'react/bridging/' in snippet or
+                              'include <jsi/' in snippet or
+                              'include <ReactCommon/TurboModule' in snippet
+                          )
                           checked_cache[import_path] = result
                           if result:
-                              print(f'  detected #error guard in: {import_path}')
+                              print(f'  detected C++ in: {import_path}')
                           return result
                       except Exception:
                           pass
