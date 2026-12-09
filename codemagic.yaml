@@ -359,14 +359,22 @@
               else:
                   print(f'OK: {description} — already patched or header not found')
 
+          WRAP_SENTINEL = '/* codemagic-cpp-guard */'
+
           def wrap_cpp_header(filepath):
+              """Wrap entire file body (after #pragma once) with #ifdef __cplusplus guard.
+              Uses WRAP_SENTINEL to detect OUR own wraps vs original #ifdef __cplusplus in source.
+              Root cause bug: some headers (e.g. FBReactNativeSpecJSI.h) already contain
+              '#ifdef __cplusplus' + '#endif /* __cplusplus */' in their body, which caused
+              the old check to falsely detect them as already-wrapped and skip patching.
+              """
               if not os.path.exists(filepath):
                   print(f'WARNING: {filepath} not found — skipping')
                   return
               with open(filepath) as f:
                   content = f.read()
-              if '#ifdef __cplusplus\n' in content and '#endif /* __cplusplus */' in content:
-                  print(f'OK: {filepath} already wrapped')
+              if WRAP_SENTINEL in content:
+                  print(f'OK: {filepath} already wrapped by us')
                   return
               content = re.sub(r'\n#ifndef __cplusplus\n#error[^\n]*\n#endif\n', '\n', content)
               m = re.search(r'(#pragma once\s*\n)', content)
@@ -379,7 +387,7 @@
                   print(f'OK: {filepath} empty after pragma — skipping')
                   return
               with open(filepath, 'w') as f:
-                  f.write(before + '\n#ifdef __cplusplus\n' + after.rstrip() + '\n#endif /* __cplusplus */\n')
+                  f.write(before + '\n#ifdef __cplusplus ' + WRAP_SENTINEL + '\n' + after.rstrip() + '\n#endif /* __cplusplus */\n')
               print(f'OK: {filepath} wrapped with #ifdef __cplusplus')
 
           def guard_fabric_imports_by_pattern(filepath, description):
