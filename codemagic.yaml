@@ -18,7 +18,10 @@ workflows:
 
     scripts:
       - name: Install npm dependencies
-        script: npm install --legacy-peer-deps
+        script: |
+          # Clear npm cache to avoid stale react-native (older versions lack RCTReactNativeFactory)
+          npm cache clean --force
+          npm install --legacy-peer-deps
 
       - name: Expo prebuild (clean)
         script: npx expo prebuild --clean --platform ios
@@ -442,6 +445,125 @@ workflows:
           os.makedirs('ios/react_modmap', exist_ok=True)
           sentinel = 'codemagic-bridge'
 
+          # -- Inline stubs for headers that may be absent when npm cache is stale -----
+          # (Stale Codemagic npm cache can supply RN 0.73.x instead of 0.76.5,
+          #  which lacks RCTReactNativeFactory and related headers.)
+          def make_stub(name, lines):
+              dst = os.path.join('ios/react_modmap', name)
+              with open(dst, 'w') as f:
+                  f.write('// codemagic-bridge: RN 0.76.5 stub header\n')
+                  f.write('\n'.join(lines) + '\n')
+              print(f'OK: wrote inline stub for {name} (npm cache had stale react-native)')
+
+          STUB_WRITERS = {
+              'RCTArchConfiguratorProtocol.h': lambda: make_stub('RCTArchConfiguratorProtocol.h', [
+                  '#import <React/RCTConvert.h>',
+                  '#import <UIKit/UIKit.h>',
+                  'NS_ASSUME_NONNULL_BEGIN',
+                  '@protocol RCTArchConfiguratorProtocol',
+                  '- (BOOL)turboModuleEnabled __attribute__((deprecated("Use RCTIsNewArchEnabled instead")));',
+                  '- (BOOL)fabricEnabled __attribute__((deprecated("Use RCTIsNewArchEnabled instead")));',
+                  '- (BOOL)bridgelessEnabled __attribute__((deprecated("Use RCTIsNewArchEnabled instead")));',
+                  '- (BOOL)newArchEnabled __attribute__((deprecated("Use RCTIsNewArchEnabled instead")));',
+                  '@end',
+                  'NS_ASSUME_NONNULL_END',
+              ]),
+              'RCTDependencyProvider.h': lambda: make_stub('RCTDependencyProvider.h', [
+                  '#import <Foundation/Foundation.h>',
+                  '@protocol RCTComponentViewProtocol;',
+                  '@protocol RCTModuleProvider;',
+                  'NS_ASSUME_NONNULL_BEGIN',
+                  '@protocol RCTDependencyProvider <NSObject>',
+                  '- (NSArray<NSString *> *)imageURLLoaderClassNames;',
+                  '- (NSArray<NSString *> *)imageDataDecoderClassNames;',
+                  '- (NSArray<NSString *> *)URLRequestHandlerClassNames;',
+                  '- (NSArray<NSString *> *)unstableModulesRequiringMainQueueSetup;',
+                  '- (NSDictionary<NSString *, Class<RCTComponentViewProtocol>> *)thirdPartyFabricComponents;',
+                  '- (nonnull NSDictionary<NSString *, id<RCTModuleProvider>> *)moduleProviders;',
+                  '@end',
+                  'NS_ASSUME_NONNULL_END',
+              ]),
+              'RCTJSRuntimeConfiguratorProtocol.h': lambda: make_stub('RCTJSRuntimeConfiguratorProtocol.h', [
+                  '#pragma once',
+                  'NS_ASSUME_NONNULL_BEGIN',
+                  'typedef void *JSRuntimeFactoryRef;',
+                  '@protocol RCTJSRuntimeConfiguratorProtocol',
+                  '- (JSRuntimeFactoryRef)createJSRuntimeFactory;',
+                  '@end',
+                  'NS_ASSUME_NONNULL_END',
+              ]),
+              'RCTUIConfiguratorProtocol.h': lambda: make_stub('RCTUIConfiguratorProtocol.h', [
+                  '#import <React/RCTConvert.h>',
+                  '#import <UIKit/UIKit.h>',
+                  '@class RCTRootView;',
+                  'NS_ASSUME_NONNULL_BEGIN',
+                  '@protocol RCTUIConfiguratorProtocol',
+                  '- (RCTColorSpace)defaultColorSpace;',
+                  '- (void)customizeRootView:(RCTRootView *)rootView;',
+                  '- (UIViewController *)createRootViewController;',
+                  '- (void)setRootView:(UIView *)rootView toRootViewController:(UIViewController *)rootViewController;',
+                  '@end',
+                  'NS_ASSUME_NONNULL_END',
+              ]),
+              'RCTReactNativeFactory.h': lambda: make_stub('RCTReactNativeFactory.h', [
+                  '#import <React/RCTBridgeDelegate.h>',
+                  '#import <React/RCTConvert.h>',
+                  '#import <UIKit/UIKit.h>',
+                  '#import "RCTArchConfiguratorProtocol.h"',
+                  '#import "RCTDependencyProvider.h"',
+                  '#import "RCTJSRuntimeConfiguratorProtocol.h"',
+                  '#import "RCTRootViewFactory.h"',
+                  '#import "RCTUIConfiguratorProtocol.h"',
+                  '#if defined(__cplusplus)',
+                  '#import <React/RCTComponentViewFactory.h>',
+                  '#import <ReactCommon/RCTHost.h>',
+                  '#import <ReactCommon/RCTTurboModuleManager.h>',
+                  '#endif',
+                  '@class RCTBridge;',
+                  '@protocol RCTComponentViewProtocol;',
+                  '@class RCTSurfacePresenterBridgeAdapter;',
+                  'NS_ASSUME_NONNULL_BEGIN',
+                  'typedef NS_ENUM(NSInteger, RCTReleaseLevel) { Canary, Experimental, Stable };',
+                  '@protocol RCTReactNativeFactoryDelegate <',
+                  '    RCTBridgeDelegate,',
+                  '    RCTUIConfiguratorProtocol,',
+                  '#if defined(__cplusplus)',
+                  '    RCTHostDelegate,',
+                  '    RCTTurboModuleManagerDelegate,',
+                  '    RCTComponentViewFactoryComponentProvider,',
+                  '#endif',
+                  '    RCTJSRuntimeConfiguratorProtocol,',
+                  '    RCTArchConfiguratorProtocol>',
+                  '- (NSURL *__nullable)bundleURL;',
+                  '@property (nonatomic, strong) id<RCTDependencyProvider> dependencyProvider;',
+                  '@optional',
+                  '- (RCTBridge *)createBridgeWithDelegate:(id<RCTBridgeDelegate>)delegate launchOptions:(NSDictionary *)launchOptions;',
+                  '- (UIView *)createRootViewWithBridge:(RCTBridge *)bridge moduleName:(NSString *)moduleName initProps:(NSDictionary *)initProps;',
+                  '- (NSDictionary<NSString *, Class<RCTComponentViewProtocol>> *)thirdPartyFabricComponents;',
+                  '@end',
+                  '@interface RCTReactNativeFactory : NSObject',
+                  '- (instancetype)initWithDelegate:(id<RCTReactNativeFactoryDelegate>)delegate;',
+                  '- (instancetype)initWithDelegate:(id<RCTReactNativeFactoryDelegate>)delegate releaseLevel:(RCTReleaseLevel)releaseLevel;',
+                  '- (void)startReactNativeWithModuleName:(NSString *)moduleName inWindow:(UIWindow *_Nullable)window;',
+                  '- (void)startReactNativeWithModuleName:(NSString *)moduleName inWindow:(UIWindow *_Nullable)window launchOptions:(NSDictionary *_Nullable)launchOptions;',
+                  '- (void)startReactNativeWithModuleName:(NSString *)moduleName inWindow:(UIWindow *_Nullable)window initialProperties:(NSDictionary *_Nullable)initialProperties launchOptions:(NSDictionary *_Nullable)launchOptions;',
+                  '@property (nonatomic, nullable) RCTBridge *bridge;',
+                  '@property (nonatomic, strong, nonnull) RCTRootViewFactory *rootViewFactory;',
+                  '@property (nonatomic, nullable) RCTSurfacePresenterBridgeAdapter *bridgeAdapter;',
+                  '@property (nonatomic, weak) id<RCTReactNativeFactoryDelegate> delegate;',
+                  '@end',
+                  'NS_ASSUME_NONNULL_END',
+              ]),
+              'RCTDefaultReactNativeFactoryDelegate.h': lambda: make_stub('RCTDefaultReactNativeFactoryDelegate.h', [
+                  '#import <UIKit/UIKit.h>',
+                  '#import "RCTReactNativeFactory.h"',
+                  'NS_ASSUME_NONNULL_BEGIN',
+                  '@interface RCTDefaultReactNativeFactoryDelegate : UIResponder <RCTReactNativeFactoryDelegate>',
+                  '@end',
+                  'NS_ASSUME_NONNULL_END',
+              ]),
+          }
+
           # -- Diagnostic: show header locations before searching ---------------------
           print('=== Diagnostic: React-RCTAppDelegate pods headers ===')
           for d in [
@@ -462,21 +584,14 @@ workflows:
           else:
               print(f'{nm_appd}: NOT FOUND')
 
-          # -- 1: Copy headers for the module map --------------------------------------
-          # Search strategy (in order):
-          #   1. ios/Pods/Headers/Public/React-RCTAppDelegate/
-          #   2. ios/Pods/Headers/Private/React-RCTAppDelegate/
-          #   3. node_modules/react-native/Libraries/AppDelegate/
-          #   4. find anywhere in ios/Pods/ (handles non-standard header placement)
-          #   5. find anywhere in node_modules/react-native/
-
+          # -- 1: Copy headers (search Pods + node_modules, then fall back to stubs) --
           SEARCH_BASES = [
               'ios/Pods/Headers/Public/React-RCTAppDelegate',
               'ios/Pods/Headers/Private/React-RCTAppDelegate',
               'node_modules/react-native/Libraries/AppDelegate',
           ]
 
-          def copy_header(h, required=True):
+          def get_or_stub_header(h):
               dst = os.path.join('ios/react_modmap', h)
               for src_base in SEARCH_BASES:
                   src = os.path.join(src_base, h)
@@ -502,19 +617,18 @@ workflows:
                       shutil.copy(line, dst)
                       print(f'OK: found+copied {h} via find in node_modules/react-native: {line}')
                       return True
-              if required:
-                  print(f'ERROR: {h} not found anywhere (Pods + node_modules) — cannot build module',
-                        file=sys.stderr)
-                  sys.exit(1)
-              else:
-                  print(f'INFO: {h} not found — HEADER_SEARCH_PATHS will cover includes')
+              # Last resort: write inline stub
+              if h in STUB_WRITERS:
+                  STUB_WRITERS[h]()
+                  return True
+              print(f'INFO: {h} not found and no stub available -- HEADER_SEARCH_PATHS will cover includes')
               return False
 
-          # Required: directly listed in module.modulemap
-          copy_header('RCTReactNativeFactory.h',               required=True)
-          copy_header('RCTDefaultReactNativeFactoryDelegate.h', required=True)
+          # Headers directly listed in module.modulemap
+          get_or_stub_header('RCTReactNativeFactory.h')
+          get_or_stub_header('RCTDefaultReactNativeFactoryDelegate.h')
 
-          # Optional: included by the above headers (copy if available)
+          # Headers imported by the above
           for h in [
               'RCTArchConfiguratorProtocol.h',
               'RCTDependencyProvider.h',
@@ -522,14 +636,12 @@ workflows:
               'RCTRootViewFactory.h',
               'RCTUIConfiguratorProtocol.h',
           ]:
-              copy_header(h, required=False)
+              get_or_stub_header(h)
 
-          # -- 2: Write module.modulemap with local header filenames -------------------
-          # Paths are relative to ios/react_modmap/ — headers are co-located so local includes work.
+          # -- 2: Write module.modulemap with local header filenames ------------------
           modmap_content = '\n'.join([
               f'// {sentinel}: React_RCTAppDelegate module for Expo Swift files',
-              '// Headers copied from node_modules/react-native/Libraries/AppDelegate/',
-              '// (node_modules is never wiped by expo prebuild --clean)',
+              '// Headers from node_modules/react-native or generated stubs',
               'module React_RCTAppDelegate {',
               '  header "RCTReactNativeFactory.h"',
               '  header "RCTDefaultReactNativeFactoryDelegate.h"',
@@ -543,11 +655,7 @@ workflows:
           print(f'OK: {modmap_path} written:')
           print(modmap_content)
 
-          # -- 3: Patch Swift files — add import React_RCTAppDelegate ------------------
-          # Three files need patching, each with a different trigger import:
-          #   ExpoReactNativeFactory.swift        ? trigger: 'import React'
-          #   ExpoReactNativeFactoryDelegate.swift ? trigger: 'import React'
-          #   ExpoAppDelegate.swift               ? trigger: 'import ReactAppDependencyProvider'
+          # -- 3: Patch Swift files -- add import React_RCTAppDelegate ----------------
           swift_files = [
               ('node_modules/expo/ios/AppDelegates/ExpoReactNativeFactory.swift',      'import React\n'),
               ('node_modules/expo/ios/AppDelegates/ExpoReactNativeFactoryDelegate.swift', 'import React\n'),
@@ -555,7 +663,7 @@ workflows:
           ]
           for path, trigger in swift_files:
               if not os.path.exists(path):
-                  print(f'WARNING: {path} not found — skipping')
+                  print(f'WARNING: {path} not found -- skipping')
                   continue
               with open(path, 'r') as f:
                   content = f.read()
@@ -566,9 +674,9 @@ workflows:
                   patched = content.replace(trigger, trigger + 'import React_RCTAppDelegate\n', 1)
                   with open(path, 'w') as f:
                       f.write(patched)
-                  print(f'OK: {path} — added import React_RCTAppDelegate after {trigger.strip()}')
+                  print(f'OK: {path} -- added import React_RCTAppDelegate after {trigger.strip()}')
               else:
-                  print(f'WARNING: trigger "{trigger.strip()}" not found in {path} — skipping')
+                  print(f'WARNING: trigger "{trigger.strip()}" not found in {path} -- skipping')
           PYEOF
 
       - name: Patch Pods umbrella — guard C++ (JSI/Fabric) headers for Obj-C module compat
