@@ -204,6 +204,51 @@
               print('OK: StyleSizeLength not present — no patch needed')
           PYEOF
 
+      - name: Patch Expo.podspec — React-RCTAppDelegate header_search_paths (static libs mode)
+        script: |
+          python3 - << 'PYEOF'
+          import sys
+
+          sentinel = 'codemagic-rctappdelegate-patch'
+          podspec_path = 'node_modules/expo/Expo.podspec'
+
+          with open(podspec_path) as f:
+              content = f.read()
+
+          if sentinel in content:
+              print('OK: Expo.podspec already patched')
+              sys.exit(0)
+
+          # Expo.podspec sets HEADER_SEARCH_PATHS explicitly in pod_target_xcconfig.
+          # Without USE_FRAMEWORKS, it omits React-RCTAppDelegate header paths.
+          # This prevents the Swift compiler from resolving RCTReactNativeFactory,
+          # RCTReactNativeFactoryDelegate, RCTReleaseLevel etc. in Expo Swift files.
+          # Fix: inject the missing paths before the closing ] of header_search_paths.
+          target_start = '  header_search_paths = ['
+          target_end = '\n  ]'
+
+          start_idx = content.find(target_start)
+          if start_idx == -1:
+              print('ERROR: header_search_paths array not found in Expo.podspec')
+              sys.exit(1)
+
+          end_idx = content.find(target_end, start_idx)
+          if end_idx == -1:
+              print('ERROR: Closing ] not found after header_search_paths in Expo.podspec')
+              sys.exit(1)
+
+          insertion = (
+              '\n    # codemagic-rctappdelegate-patch: required without use_frameworks!'
+              '\n    \'\"$(PODS_ROOT)/Headers/Public/React-RCTAppDelegate\"\','
+              '\n    \'\"$(PODS_ROOT)/Headers/Private/React-RCTAppDelegate\"\','
+          )
+          content = content[:end_idx] + insertion + content[end_idx:]
+
+          with open(podspec_path, 'w') as f:
+              f.write(content)
+          print('OK: Expo.podspec patched — React-RCTAppDelegate added to header_search_paths')
+          PYEOF
+
       - name: Patch Podfile — fix deployment target + duplicate targets + ReactCodegen headers
         script: |
           python3 - << 'PYEOF'
