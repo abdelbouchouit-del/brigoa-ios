@@ -877,6 +877,43 @@
           PYEOF
 
           echo ""
+          echo "=== STEP 4b: Mark ALL *JSI.h as textual header in ReactCodegen modulemaps ==="
+          python3 - << 'PYEOF'
+          import re, os
+
+          # Strategy: 'header "*JSI.h"' compiles JSI C++ code in ObjC module context -> namespace error.
+          # 'textual header "*JSI.h"' means file is NOT compiled as module header -> no namespace error.
+          # The umbrella already guards JSI includes with #ifdef __cplusplus, and ObjC++ code that
+          # needs JSI types imports them directly (textual include in ObjC++ context -> works fine).
+          mmap_dir = 'ios/Pods/Headers/Public/ReactCodegen'
+          if not os.path.isdir(mmap_dir):
+              print(f'Skip (not found): {mmap_dir}')
+              exit(0)
+          for fname in sorted(os.listdir(mmap_dir)):
+              if not fname.endswith('.modulemap'):
+                  continue
+              mmap_path = os.path.join(mmap_dir, fname)
+              with open(mmap_path) as f:
+                  content = f.read()
+              original = content
+              print(f'\n--- {fname} ---')
+              print(content[:800])
+              # Change: header "...JSI.h" -> textual header "...JSI.h"
+              # Negative lookbehind for 'textual ' to avoid double-applying
+              content = re.sub(r'(?<![a-z] )(\bheader\s+"[^"]*JSI\.h")', r'textual \1', content)
+              if content != original:
+                  with open(mmap_path, 'w') as f:
+                      f.write(content)
+                  print(f'OK: Marked JSI headers as textual in {fname}')
+              else:
+                  print(f'Info: No plain JSI header entries found in {fname} (already textual or not listed)')
+          PYEOF
+
+          echo ""
+          echo "=== STEP 3b diagnostic: check FBReactNativeSpecJSI.h in PODS ==="
+          head -18 "$PODS_REACTCODEGEN/FBReactNativeSpecJSI.h" 2>/dev/null || echo "File not found"
+
+          echo ""
           echo "=== Final GENERATED_DIR top-level .h ==="
           ls "$GENERATED_DIR"/*.h 2>/dev/null
 
