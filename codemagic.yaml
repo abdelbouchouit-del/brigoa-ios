@@ -67,6 +67,43 @@
           print('OK: EXJSIConversions.mm patched — createFromUtf16 removed')
           PYEOF
 
+      - name: Patch expo — ExpoReactNativeFactory(Delegate).swift add missing React_RCTAppDelegate import
+        script: |
+          python3 - << 'PYEOF'
+          import sys
+
+          for filepath in [
+              'node_modules/expo/ios/AppDelegates/ExpoReactNativeFactory.swift',
+              'node_modules/expo/ios/AppDelegates/ExpoReactNativeFactoryDelegate.swift',
+          ]:
+              try:
+                  with open(filepath, 'r') as f:
+                      content = f.read()
+              except FileNotFoundError:
+                  print(f'{filepath} not found — skipping')
+                  continue
+
+              # ExpoReactNativeFactory.swift and ExpoReactNativeFactoryDelegate.swift both
+              # do `import React` which does NOT expose React-RCTAppDelegate module types
+              # (RCTReactNativeFactory, RCTReactNativeFactoryDelegate, RCTDefaultReactNativeFactoryDelegate, etc.)
+              # On local Xcode / EAS these symbols are available via the bridging header of the main target,
+              # but on Codemagic mac_mini_m2 (clean pod install) they must be explicitly imported.
+              marker = 'import React\n'
+              replacement = 'import React_RCTAppDelegate\nimport React\n'
+
+              if 'import React_RCTAppDelegate' in content:
+                  print(f'OK: {filepath} already has React_RCTAppDelegate import')
+                  continue
+
+              if marker in content:
+                  patched = content.replace(marker, replacement, 1)
+                  with open(filepath, 'w') as f:
+                      f.write(patched)
+                  print(f'OK: {filepath} patched — added import React_RCTAppDelegate')
+              else:
+                  print(f'WARNING: {filepath} has no "import React" to replace')
+          PYEOF
+
       - name: Patch expo — EXAppDelegateWrapper remove RCTReactNativeFactoryDelegate (unavailable in Pods module)
         script: |
           python3 - << 'PYEOF'
