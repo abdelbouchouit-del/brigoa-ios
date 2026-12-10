@@ -382,11 +382,12 @@ workflows:
               print('OK: Expo header fix already present')
 
           expo_swift_include_fix = '''
-            # React_RCTAppDelegate module: prepend ios/react_modmap/ ONLY to Expo + ExpoModulesCore.
-            # Applying to ALL targets breaks expo-font/expo-keep-awake/expo-asset because it
-            # overwrites SWIFT_INCLUDE_PATHS without $(inherited), losing CocoaPods standard paths
-            # ($(PODS_BUILD_DIR)/Products/...) where ExpoModulesCore.swiftmodule lives.
-            # ALWAYS use "#{path} $(inherited)" so the xcconfig/project-level paths are preserved.
+            # React_RCTAppDelegate module: set SWIFT_INCLUDE_PATHS ONLY on Expo + ExpoModulesCore.
+            # DO NOT use $(inherited) — it brings in xcconfig paths that may contain a competing
+            # React_RCTAppDelegate module map (from CocoaPods), overriding our stub and breaking
+            # symbol visibility (RCTReleaseLevel, RCTReactNativeFactoryDelegate not in scope).
+            # Build #87 proof: Expo-only, no $(inherited) → ExpoReactNativeFactory.swift compiled OK.
+            # Expo/ExpoModulesCore compile fine with react_modmap_abs alone (verified Build #87/#88).
             react_modmap_abs = File.join(installer.pods_project.path.dirname.parent.to_s, 'react_modmap')
             puts "[patch] react_modmap absolute path: #{react_modmap_abs}"
             REACT_APPDELEGATE_TARGETS = ['Expo', 'ExpoModulesCore']
@@ -395,19 +396,13 @@ workflows:
               next unless REACT_APPDELEGATE_TARGETS.include?(target.name)
               target.build_configurations.each do |config|
                 sip = config.build_settings['SWIFT_INCLUDE_PATHS']
-                if sip.nil?
-                  config.build_settings['SWIFT_INCLUDE_PATHS'] = "#{react_modmap_abs} $(inherited)"
-                  swift_patch_count += 1
-                elsif sip.is_a?(String) && !sip.include?('react_modmap')
-                  config.build_settings['SWIFT_INCLUDE_PATHS'] = "#{react_modmap_abs} #{sip}"
-                  swift_patch_count += 1
-                elsif sip.is_a?(Array) && !sip.any? { |p| p.include?('react_modmap') }
-                  config.build_settings['SWIFT_INCLUDE_PATHS'] = [react_modmap_abs] + sip
+                unless sip.is_a?(String) && sip.include?('react_modmap')
+                  config.build_settings['SWIFT_INCLUDE_PATHS'] = react_modmap_abs
                   swift_patch_count += 1
                 end
               end
             end
-            puts "[patch] react_modmap SWIFT_INCLUDE_PATHS prepended to #{swift_patch_count} Expo/ExpoModulesCore targets"
+            puts "[patch] react_modmap SWIFT_INCLUDE_PATHS set on #{swift_patch_count} Expo/ExpoModulesCore targets"
           '''
 
           if 'react_modmap' not in content:
@@ -531,6 +526,7 @@ workflows:
                   '@interface RCTReactNativeFactory : NSObject',
                   '- (instancetype)initWithDelegate:(id<RCTReactNativeFactoryDelegate>)delegate;',
                   '- (instancetype)initWithDelegate:(id<RCTReactNativeFactoryDelegate>)delegate releaseLevel:(RCTReleaseLevel)releaseLevel;',
+                  '- (instancetype)initWithDelegate:(id<RCTReactNativeFactoryDelegate>)delegate turboModuleEnabled:(BOOL)turboModuleEnabled bridgelessEnabled:(BOOL)bridgelessEnabled;',
                   '- (void)startReactNativeWithModuleName:(NSString *)moduleName inWindow:(UIWindow *_Nullable)window;',
                   '- (void)startReactNativeWithModuleName:(NSString *)moduleName inWindow:(UIWindow *_Nullable)window launchOptions:(NSDictionary *_Nullable)launchOptions;',
                   '- (void)startReactNativeWithModuleName:(NSString *)moduleName inWindow:(UIWindow *_Nullable)window initialProperties:(NSDictionary *_Nullable)initialProperties launchOptions:(NSDictionary *_Nullable)launchOptions;',
