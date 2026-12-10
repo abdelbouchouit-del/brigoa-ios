@@ -382,30 +382,33 @@ workflows:
               print('OK: Expo header fix already present')
 
           expo_swift_include_fix = '''
-            # React_RCTAppDelegate module: add ios/react_modmap/ to Expo SWIFT_INCLUDE_PATHS.
+            # React_RCTAppDelegate module: prepend ios/react_modmap/ to ALL targets SWIFT_INCLUDE_PATHS.
             # CRITICAL: $(SRCROOT) in Pods.xcodeproj context = ios/Pods (NOT the project root).
-            # So "$(SRCROOT)/react_modmap" resolves to ios/Pods/react_modmap which does NOT exist.
             # Fix: use absolute path derived at pod-install time via installer.pods_project.path.
             # installer.pods_project.path.dirname = /Users/builder/clone/ios/Pods
             # .parent = /Users/builder/clone/ios
             # react_modmap_abs = /Users/builder/clone/ios/react_modmap  (correct location)
+            # Apply to ALL targets: ExpoModulesCore (ReactNativeFactoryProvider.swift) also needs it.
+            # PREPEND (not append) so our module map wins over any CocoaPods-generated one.
             react_modmap_abs = File.join(installer.pods_project.path.dirname.parent.to_s, 'react_modmap')
             puts "[patch] react_modmap absolute path: #{react_modmap_abs}"
+            swift_patch_count = 0
             installer.pods_project.targets.each do |target|
-              if target.name == 'Expo'
-                target.build_configurations.each do |config|
-                  sip = config.build_settings['SWIFT_INCLUDE_PATHS']
-                  if sip.nil?
-                    config.build_settings['SWIFT_INCLUDE_PATHS'] = react_modmap_abs
-                  elsif sip.is_a?(String) && !sip.include?('react_modmap')
-                    config.build_settings['SWIFT_INCLUDE_PATHS'] = "#{sip} #{react_modmap_abs}"
-                  elsif sip.is_a?(Array) && !sip.any? { |p| p.include?('react_modmap') }
-                    config.build_settings['SWIFT_INCLUDE_PATHS'] = sip + [react_modmap_abs]
-                  end
+              target.build_configurations.each do |config|
+                sip = config.build_settings['SWIFT_INCLUDE_PATHS']
+                if sip.nil?
+                  config.build_settings['SWIFT_INCLUDE_PATHS'] = react_modmap_abs
+                  swift_patch_count += 1
+                elsif sip.is_a?(String) && !sip.include?('react_modmap')
+                  config.build_settings['SWIFT_INCLUDE_PATHS'] = "#{react_modmap_abs} #{sip}"
+                  swift_patch_count += 1
+                elsif sip.is_a?(Array) && !sip.any? { |p| p.include?('react_modmap') }
+                  config.build_settings['SWIFT_INCLUDE_PATHS'] = [react_modmap_abs] + sip
+                  swift_patch_count += 1
                 end
-                puts "[patch] Expo: #{react_modmap_abs} added to SWIFT_INCLUDE_PATHS"
               end
             end
+            puts "[patch] react_modmap SWIFT_INCLUDE_PATHS prepended to #{swift_patch_count} targets"
           '''
 
           if 'react_modmap' not in content:
@@ -511,24 +514,17 @@ workflows:
                   'NS_ASSUME_NONNULL_END',
               ]),
               'RCTReactNativeFactory.h': lambda: make_stub('RCTReactNativeFactory.h', [
-                  '// codemagic-bridge: minimal stub — NO <React/...> imports',
-                  '// Forward declarations only to avoid module compilation failures (ObjC modular mode)',
+                  '// codemagic-bridge: minimal stub — NO <React/...> imports, NO protocol inheritance',
+                  '// Protocol inheritance from forward-declared protos causes "cannot find protocol" ObjC error.',
+                  '// RCTReactNativeFactoryDelegate inherits only <NSObject> — sufficient for Swift interop.',
                   '#pragma once',
                   '#import <Foundation/Foundation.h>',
                   '#import <UIKit/UIKit.h>',
                   '@class RCTBridge;',
                   '@class RCTRootViewFactory;',
-                  '@class RCTSurfacePresenterBridgeAdapter;',
-                  '@protocol RCTBridgeDelegate;',
-                  '@protocol RCTArchConfiguratorProtocol;',
-                  '@protocol RCTDependencyProvider;',
-                  '@protocol RCTJSRuntimeConfiguratorProtocol;',
-                  '@protocol RCTUIConfiguratorProtocol;',
                   'NS_ASSUME_NONNULL_BEGIN',
                   'typedef NS_ENUM(NSInteger, RCTReleaseLevel) { Canary, Experimental, Stable };',
-                  '@protocol RCTReactNativeFactoryDelegate <',
-                  '    RCTBridgeDelegate, RCTArchConfiguratorProtocol,',
-                  '    RCTJSRuntimeConfiguratorProtocol, RCTUIConfiguratorProtocol>',
+                  '@protocol RCTReactNativeFactoryDelegate <NSObject>',
                   '- (NSURL *__nullable)bundleURL;',
                   '@optional',
                   '- (id __nullable)dependencyProvider;',
