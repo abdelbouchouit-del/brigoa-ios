@@ -1,0 +1,550 @@
+name: "iOS Patches — Test (Simulator, no signing)"
+
+# Runs on every push to codemagic.yaml or this workflow file.
+# Goal: validate ALL patch scripts + pod install + Swift compilation
+# WITHOUT code signing or IPA export (much faster + free for public repos).
+on:
+  push:
+    paths:
+      - "codemagic.yaml"
+      - ".github/workflows/test-ios-patches.yml"
+  workflow_dispatch:
+
+jobs:
+  test-patches:
+    name: "Patch + pod install + xcodebuild (simulator)"
+    runs-on: macos-14          # Apple Silicon M1 — same arch as Codemagic mac_mini_m2
+
+    steps:
+      # ------------------------------------------------------------------ setup
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install npm dependencies
+        run: |
+          rm -rf node_modules
+          npm cache clean --force
+          npm install --legacy-peer-deps
+
+      # ------------------------------------------------------------------ prebuild
+      - name: Expo prebuild (clean)
+        run: npx expo prebuild --clean --platform ios
+
+      # ------------------------------------------------------------------ patch node_modules
+      - name: Patch EXJSIConversions — createFromUtf16 compat
+        run: |
+          python3 - << 'PYEOF'
+          import sys
+          filepath = 'node_modules/expo-modules-core/ios/JSI/EXJSIConversions.mm'
+          try:
+              with open(filepath, 'r') as f:
+                  lines = f.readlines()
+          except FileNotFoundError:
+              print('EXJSIConversions.mm not found — skipping')
+              sys.exit(0)
+          if not any('createFromUtf16' in l for l in lines):
+              print('OK: createFromUtf16 not present — no patch needed')
+              sys.exit(0)
+          replacement = '  return jsi::String::createFromUtf8(runtime, (const uint8_t *)[value UTF8String], [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);\n'
+          result = []
+          in_call = False
+          replaced = False
+          for line in lines:
+              if not in_call and 'createFromUtf16' in line:
+                  in_call = True
+                  if ');' in line:
+                      in_call = False
+                      result.append(replacement)
+                      replaced = True
+              elif in_call:
+                  if ';' in line:
+                      in_call = False
+                      result.append(replacement)
+                      replaced = True
+              else:
+                  result.append(line)
+          if not replaced:
+              print('WARNING: pattern not replaced')
+              sys.exit(1)
+          with open(filepath, 'w') as f:
+              f.writelines(result)
+          print('OK: EXJSIConversions.mm patched')
+          PYEOF
+
+      - name: Patch EXAppDelegateWrapper — remove RCTReactNativeFactoryDelegate
+        run: |
+          python3 - << 'PYEOF'
+          import sys
+          filepath = 'node_modules/expo/ios/AppDelegates/EXAppDelegateWrapper.h'
+          try:
+              with open(filepath, 'r') as f:
+                  content = f.read()
+          except FileNotFoundError:
+              print('EXAppDelegateWrapper.h not found — skipping'); sys.exit(0)
+          old = '@interface EXAppDelegateWrapper : NSObject <UIApplicationDelegate, UISceneDelegate, RCTReactNativeFactoryDelegate>'
+          new = '@interface EXAppDelegateWrapper : NSObject <UIApplicationDelegate, UISceneDelegate>'
+          if old in content:
+              with open(filepath, 'w') as f:
+                  f.write(content.replace(old, new))
+              print('OK: EXAppDelegateWrapper.h patched')
+          else:
+              print('OK: RCTReactNativeFactoryDelegate not in conformance list — no patch needed')
+          PYEOF
+
+      - name: Patch EXJSIInstaller — RCTRuntimeExecutor missing import
+        run: |
+          python3 - << 'PYEOF'
+          import sys
+          filepath = 'node_modules/expo-modules-core/ios/JSI/EXJSIInstaller.mm'
+          try:
+              with open(filepath, 'r') as f:
+                  content = f.read()
+          except FileNotFoundError:
+              print('EXJSIInstaller.mm not found — skipping'); sys.exit(0)
+          marker = '#import <ExpoModulesCore/Swift.h>'
+          new_block = ('#import <ExpoModulesCore/Swift.h>\n\n'
+                       '#if __has_include(<ReactCommon/RCTRuntimeExecutor.h>)\n'
+                       '#import <ReactCommon/RCTRuntimeExecutor.h>\n'
+                       '#endif')
+          if '#import <ReactCommon/RCTRuntimeExecutor.h>' in content:
+              print('OK: RCTRuntimeExecutor import already present')
+          elif marker in content:
+              with open(filepath, 'w') as f:
+                  f.write(content.replace(marker, new_block, 1))
+              print('OK: EXJSIInstaller.mm patched')
+          else:
+              print('WARNING: Expected marker not found in EXJSIInstaller.mm')
+          PYEOF
+
+      - name: Patch ExpoViewShadowNode — YGDisplayContents compat
+        run: |
+          python3 - << 'PYEOF'
+          import sys
+          filepath = 'node_modules/expo-modules-core/common/cpp/fabric/ExpoViewShadowNode.cpp'
+          try:
+              with open(filepath, 'r') as f:
+                  content = f.read()
+          except FileNotFoundError:
+              print('ExpoViewShadowNode.cpp not found — skipping'); sys.exit(0)
+          old_block = ('  if (YGNodeStyleGetDisplay(&yogaNode_) == YGDisplayContents) {\n'
+                       '    auto it = viewProps.propsMap.find("disableForceFlatten");\n'
+                       '    bool disableForceFlatten = (it != viewProps.propsMap.end()) ? it->second.getBool() : false;\n'
+                       '    \n    if (disableForceFlatten) {\n'
+                       '      traits_.unset(react::ShadowNodeTraits::Trait::ForceFlattenView);\n'
+                       '    }\n  }')
+          new_block = ('#ifdef YGDisplayContents\n' + old_block + '\n#endif')
+          if old_block in content:
+              with open(filepath, 'w') as f:
+                  f.write(content.replace(old_block, new_block))
+              print('OK: ExpoViewShadowNode.cpp patched')
+          else:
+              print('WARNING: Expected pattern not found — skipping')
+          PYEOF
+
+      - name: Patch ExpoViewComponentDescriptor — StyleSizeLength compat
+        run: |
+          python3 - << 'PYEOF'
+          import sys
+          filepath = 'node_modules/expo-modules-core/common/cpp/fabric/ExpoViewComponentDescriptor.cpp'
+          try:
+              with open(filepath, 'r') as f:
+                  content = f.read()
+          except FileNotFoundError:
+              print('ExpoViewComponentDescriptor.cpp not found — skipping'); sys.exit(0)
+          if 'StyleSizeLength' in content:
+              with open(filepath, 'w') as f:
+                  f.write(content.replace('facebook::yoga::StyleSizeLength', 'facebook::yoga::StyleLength'))
+              print('OK: ExpoViewComponentDescriptor.cpp patched')
+          else:
+              print('OK: StyleSizeLength not present — no patch needed')
+          PYEOF
+
+      - name: Patch Expo.podspec — React-RCTAppDelegate header_search_paths
+        run: |
+          python3 - << 'PYEOF'
+          import sys
+          sentinel = 'codemagic-rctappdelegate-patch'
+          podspec_path = 'node_modules/expo/Expo.podspec'
+          with open(podspec_path) as f:
+              content = f.read()
+          if sentinel in content:
+              print('OK: Expo.podspec already patched'); sys.exit(0)
+          target_start = '  header_search_paths = ['
+          target_end = '\n  ]'
+          start_idx = content.find(target_start)
+          if start_idx == -1:
+              print('ERROR: header_search_paths array not found in Expo.podspec'); sys.exit(1)
+          end_idx = content.find(target_end, start_idx)
+          if end_idx == -1:
+              print('ERROR: Closing ] not found after header_search_paths'); sys.exit(1)
+          insertion = ('\n    # codemagic-rctappdelegate-patch: required without use_frameworks!'
+                       '\n    \'\"$(PODS_ROOT)/Headers/Public/React-RCTAppDelegate\"\','
+                       '\n    \'\"$(PODS_ROOT)/Headers/Private/React-RCTAppDelegate\"\',')
+          content = content[:end_idx] + insertion + content[end_idx:]
+          with open(podspec_path, 'w') as f:
+              f.write(content)
+          print('OK: Expo.podspec patched — React-RCTAppDelegate added to header_search_paths')
+          PYEOF
+
+      - name: Patch Podfile — all post_install fixes + SWIFT_INCLUDE_PATHS (Build #91 fix)
+        run: |
+          python3 - << 'PYEOF'
+          with open('ios/Podfile', 'r') as f:
+              content = f.read()
+
+          dedup_ruby = '''
+            begin
+              dups = installer.pods_project.targets.select do |t|
+                t.name =~ /React-Core-[0-9a-f]{8}-React-Core_privacy/
+              end
+              dups.each(&:remove_from_project)
+              installer.pods_project.save unless dups.empty?
+              puts "[patch] Removed " + dups.count.to_s + " duplicate React-Core_privacy targets"
+            rescue => e
+              puts "[patch] dedup warning: " + e.message
+            end
+          '''
+
+          deploy_target_ruby = '''
+            installer.pods_project.targets.each do |target|
+              target.build_configurations.each do |config|
+                dt = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+                if dt && dt.to_f < 15.0
+                  config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+                end
+              end
+            end
+            puts "[patch] iOS deployment targets enforced >= 15.0"
+          '''
+
+          reactcodegen_header_fix = '''
+            installer.pods_project.targets.each do |target|
+              if target.name == 'ReactCodegen'
+                target.build_configurations.each do |config|
+                  hsp = config.build_settings['HEADER_SEARCH_PATHS']
+                  new_paths = [
+                    '"$(PODS_ROOT)/Headers/Public/React-RCTAppDelegate"',
+                    '"$(PODS_ROOT)/Headers/Private/React-RCTAppDelegate"',
+                    '"$(PODS_ROOT)/Headers/Public/React-Core"',
+                    '"$(PODS_ROOT)/Headers/Private/React-Core"'
+                  ]
+                  if hsp.is_a?(Array)
+                    new_paths.each { |p| hsp << p unless hsp.include?(p) }
+                    config.build_settings['HEADER_SEARCH_PATHS'] = hsp
+                  elsif hsp.is_a?(String)
+                    new_paths.each { |p| hsp = hsp + " " + p unless hsp.include?(p) }
+                    config.build_settings['HEADER_SEARCH_PATHS'] = hsp
+                  else
+                    config.build_settings['HEADER_SEARCH_PATHS'] = "$(inherited) " + new_paths.join(" ")
+                  end
+                end
+                puts "[patch] ReactCodegen: React-RCTAppDelegate headers added"
+              end
+            end
+          '''
+
+          swift_explicit_modules_fix = '''
+            installer.pods_project.targets.each do |target|
+              target.build_configurations.each do |config|
+                config.build_settings['SWIFT_ENABLE_EXPLICIT_MODULES'] = 'NO'
+              end
+            end
+            puts "[patch] SWIFT_ENABLE_EXPLICIT_MODULES disabled for all pods targets"
+          '''
+
+          expo_header_fix = '''
+            installer.pods_project.targets.each do |target|
+              if target.name == 'Expo'
+                target.build_configurations.each do |config|
+                  hsp = config.build_settings['HEADER_SEARCH_PATHS']
+                  new_paths = [
+                    '"$(PODS_ROOT)/Headers/Public/React-RCTAppDelegate"',
+                    '"$(PODS_ROOT)/Headers/Private/React-RCTAppDelegate"',
+                  ]
+                  if hsp.is_a?(Array)
+                    new_paths.each { |p| hsp << p unless hsp.include?(p) }
+                    config.build_settings['HEADER_SEARCH_PATHS'] = hsp
+                  elsif hsp.is_a?(String)
+                    new_paths.each { |p| hsp = hsp + " " + p unless hsp.include?(p) }
+                    config.build_settings['HEADER_SEARCH_PATHS'] = hsp
+                  else
+                    config.build_settings['HEADER_SEARCH_PATHS'] = "$(inherited) " + new_paths.join(" ")
+                  end
+                end
+                puts "[patch] Expo: React-RCTAppDelegate header_search_paths added"
+              end
+            end
+          '''
+
+          # BUILD #91 FIX: ExpoModulesCore = no $(inherited), Expo = keep $(inherited)
+          expo_swift_include_fix = '''
+            # React_RCTAppDelegate module: set SWIFT_INCLUDE_PATHS on Expo + ExpoModulesCore.
+            # ExpoModulesCore: NO $(inherited) — avoids competing React_RCTAppDelegate module map
+            #   from xcconfig that overrides our stub and breaks symbol visibility.
+            # Expo: MUST keep $(inherited) — needs ExpoModulesCore.swiftmodule in
+            #   $(PODS_BUILD_DIR)/Products/... to resolve ExpoAppDelegateSubscriberManager methods.
+            # Build #90 root cause: removing $(inherited) from Expo target broke
+            #   ExpoAppDelegateSubscriberManager — has no member application — exit 65.
+            react_modmap_abs = File.join(installer.pods_project.path.dirname.parent.to_s, 'react_modmap')
+            puts "[patch] react_modmap absolute path: #{react_modmap_abs}"
+            REACT_APPDELEGATE_TARGETS = ['Expo', 'ExpoModulesCore']
+            swift_patch_count = 0
+            installer.pods_project.targets.each do |target|
+              next unless REACT_APPDELEGATE_TARGETS.include?(target.name)
+              target.build_configurations.each do |config|
+                sip = config.build_settings['SWIFT_INCLUDE_PATHS']
+                unless sip.is_a?(String) && sip.include?('react_modmap')
+                  if target.name == 'ExpoModulesCore'
+                    config.build_settings['SWIFT_INCLUDE_PATHS'] = react_modmap_abs
+                  else
+                    config.build_settings['SWIFT_INCLUDE_PATHS'] = "#{react_modmap_abs} $(inherited)"
+                  end
+                  swift_patch_count += 1
+                end
+              end
+            end
+            puts "[patch] react_modmap SWIFT_INCLUDE_PATHS set on #{swift_patch_count} Expo/ExpoModulesCore targets"
+          '''
+
+          marker = 'post_install do |installer|\n'
+          if marker not in content:
+              print('ERROR: post_install block not found in Podfile'); exit(1)
+
+          if 'remove_from_project' not in content:
+              content = content.replace(marker, marker + dedup_ruby, 1)
+              print('OK: dedup fix injected')
+          if 'IPHONEOS_DEPLOYMENT_TARGET' not in content:
+              content = content.replace(marker, marker + deploy_target_ruby, 1)
+              print('OK: deployment target fix injected')
+          if 'React-RCTAppDelegate' not in content:
+              content = content.replace(marker, marker + reactcodegen_header_fix, 1)
+              print('OK: ReactCodegen header fix injected')
+          if 'SWIFT_ENABLE_EXPLICIT_MODULES' not in content:
+              content = content.replace(marker, marker + swift_explicit_modules_fix, 1)
+              print('OK: SWIFT_ENABLE_EXPLICIT_MODULES fix injected')
+          if 'React-RCTAppDelegate header_search_paths' not in content:
+              content = content.replace(marker, marker + expo_header_fix, 1)
+              print('OK: Expo header fix injected')
+          if 'react_modmap' not in content:
+              content = content.replace(marker, marker + expo_swift_include_fix, 1)
+              print('OK: react_modmap SWIFT_INCLUDE_PATHS fix (Build #91) injected')
+
+          with open('ios/Podfile', 'w') as f:
+              f.write(content)
+          print('Done.')
+          PYEOF
+
+      # ------------------------------------------------------------------ pod install
+      - name: Install CocoaPods dependencies
+        run: |
+          rm -rf ios/Pods
+          cd ios && pod install --repo-update
+
+      # ------------------------------------------------------------------ post-pod patches
+      - name: Create React_RCTAppDelegate module map + patch Swift imports
+        run: |
+          python3 - << 'PYEOF'
+          import os, sys, shutil, subprocess, re as _re
+
+          os.makedirs('ios/react_modmap', exist_ok=True)
+          sentinel = 'codemagic-bridge'
+
+          def make_stub(name, lines):
+              dst = os.path.join('ios/react_modmap', name)
+              with open(dst, 'w') as f:
+                  f.write('// codemagic-bridge: RN 0.76.5 stub header\n')
+                  f.write('\n'.join(lines) + '\n')
+              print(f'OK: wrote stub for {name}')
+
+          STUB_WRITERS = {
+              'RCTArchConfiguratorProtocol.h': lambda: make_stub('RCTArchConfiguratorProtocol.h', [
+                  '#pragma once','#import <Foundation/Foundation.h>','NS_ASSUME_NONNULL_BEGIN',
+                  '@protocol RCTArchConfiguratorProtocol',
+                  '- (BOOL)turboModuleEnabled;','- (BOOL)fabricEnabled;',
+                  '- (BOOL)bridgelessEnabled;','- (BOOL)newArchEnabled;','@end','NS_ASSUME_NONNULL_END']),
+              'RCTDependencyProvider.h': lambda: make_stub('RCTDependencyProvider.h', [
+                  '#import <Foundation/Foundation.h>','@protocol RCTComponentViewProtocol;','@protocol RCTModuleProvider;',
+                  'NS_ASSUME_NONNULL_BEGIN','@protocol RCTDependencyProvider <NSObject>',
+                  '- (NSArray<NSString *> *)imageURLLoaderClassNames;',
+                  '- (NSArray<NSString *> *)imageDataDecoderClassNames;',
+                  '- (NSArray<NSString *> *)URLRequestHandlerClassNames;',
+                  '- (NSArray<NSString *> *)unstableModulesRequiringMainQueueSetup;',
+                  '- (NSDictionary<NSString *, Class<RCTComponentViewProtocol>> *)thirdPartyFabricComponents;',
+                  '- (nonnull NSDictionary<NSString *, id<RCTModuleProvider>> *)moduleProviders;',
+                  '@end','NS_ASSUME_NONNULL_END']),
+              'RCTJSRuntimeConfiguratorProtocol.h': lambda: make_stub('RCTJSRuntimeConfiguratorProtocol.h', [
+                  '#pragma once','NS_ASSUME_NONNULL_BEGIN','typedef void *JSRuntimeFactoryRef;',
+                  '@protocol RCTJSRuntimeConfiguratorProtocol','- (JSRuntimeFactoryRef)createJSRuntimeFactory;',
+                  '@end','NS_ASSUME_NONNULL_END']),
+              'RCTUIConfiguratorProtocol.h': lambda: make_stub('RCTUIConfiguratorProtocol.h', [
+                  '#pragma once','#import <UIKit/UIKit.h>','@class RCTRootView;','NS_ASSUME_NONNULL_BEGIN',
+                  '@protocol RCTUIConfiguratorProtocol','- (NSInteger)defaultColorSpace;',
+                  '- (void)customizeRootView:(RCTRootView *)rootView;',
+                  '- (UIViewController *)createRootViewController;',
+                  '- (void)setRootView:(UIView *)rootView toRootViewController:(UIViewController *)rootViewController;',
+                  '@end','NS_ASSUME_NONNULL_END']),
+              'RCTReactNativeFactory.h': lambda: make_stub('RCTReactNativeFactory.h', [
+                  '#pragma once','#import <Foundation/Foundation.h>','#import <UIKit/UIKit.h>',
+                  '@class RCTBridge;','@class RCTRootViewFactory;','NS_ASSUME_NONNULL_BEGIN',
+                  'typedef NS_ENUM(NSInteger, RCTReleaseLevel) { Canary, Experimental, Stable };',
+                  '@protocol RCTReactNativeFactoryDelegate <NSObject>','- (NSURL *__nullable)bundleURL;',
+                  '@optional','- (id __nullable)dependencyProvider;','@end',
+                  '@interface RCTReactNativeFactory : NSObject',
+                  '- (instancetype)initWithDelegate:(id<RCTReactNativeFactoryDelegate>)delegate;',
+                  '- (instancetype)initWithDelegate:(id<RCTReactNativeFactoryDelegate>)delegate releaseLevel:(RCTReleaseLevel)releaseLevel;',
+                  '- (instancetype)initWithDelegate:(id<RCTReactNativeFactoryDelegate>)delegate turboModuleEnabled:(BOOL)turboModuleEnabled bridgelessEnabled:(BOOL)bridgelessEnabled;',
+                  '- (void)startReactNativeWithModuleName:(NSString *)moduleName inWindow:(UIWindow *_Nullable)window;',
+                  '- (void)startReactNativeWithModuleName:(NSString *)moduleName inWindow:(UIWindow *_Nullable)window launchOptions:(NSDictionary *_Nullable)launchOptions;',
+                  '- (void)startReactNativeWithModuleName:(NSString *)moduleName inWindow:(UIWindow *_Nullable)window initialProperties:(NSDictionary *_Nullable)initialProperties launchOptions:(NSDictionary *_Nullable)launchOptions;',
+                  '@property (nonatomic, nullable) RCTBridge *bridge;',
+                  '@property (nonatomic, strong, nonnull) RCTRootViewFactory *rootViewFactory;',
+                  '@property (nonatomic, weak) id<RCTReactNativeFactoryDelegate> delegate;',
+                  '@end','NS_ASSUME_NONNULL_END']),
+              'RCTDefaultReactNativeFactoryDelegate.h': lambda: make_stub('RCTDefaultReactNativeFactoryDelegate.h', [
+                  '#import <UIKit/UIKit.h>','#import "RCTReactNativeFactory.h"','NS_ASSUME_NONNULL_BEGIN',
+                  '@interface RCTDefaultReactNativeFactoryDelegate : UIResponder <RCTReactNativeFactoryDelegate>',
+                  '@end','NS_ASSUME_NONNULL_END']),
+          }
+
+          FORCE_STUB = {'RCTReactNativeFactory.h', 'RCTDefaultReactNativeFactoryDelegate.h'}
+          SEARCH_BASES = [
+              'ios/Pods/Headers/Public/React-RCTAppDelegate',
+              'ios/Pods/Headers/Private/React-RCTAppDelegate',
+              'node_modules/react-native/Libraries/AppDelegate',
+          ]
+
+          def get_or_stub_header(h):
+              dst = os.path.join('ios/react_modmap', h)
+              if h not in FORCE_STUB:
+                  for src_base in SEARCH_BASES:
+                      src = os.path.join(src_base, h)
+                      if os.path.exists(src):
+                          shutil.copy(src, dst)
+                          print(f'OK: copied {h} from {src_base}')
+                          return True
+                  r = subprocess.run(['find', 'ios/Pods', '-name', h, '-type', 'f'],
+                                     capture_output=True, text=True)
+                  for line in r.stdout.strip().split('\n'):
+                      line = line.strip()
+                      if line and os.path.exists(line):
+                          shutil.copy(line, dst)
+                          print(f'OK: found+copied {h} from ios/Pods')
+                          return True
+              if h in STUB_WRITERS:
+                  STUB_WRITERS[h]()
+                  return True
+              print(f'INFO: {h} not found and no stub available')
+              return False
+
+          get_or_stub_header('RCTReactNativeFactory.h')
+          get_or_stub_header('RCTDefaultReactNativeFactoryDelegate.h')
+          for h in ['RCTArchConfiguratorProtocol.h','RCTDependencyProvider.h',
+                     'RCTJSRuntimeConfiguratorProtocol.h','RCTRootViewFactory.h',
+                     'RCTUIConfiguratorProtocol.h']:
+              get_or_stub_header(h)
+
+          modmap_content = '\n'.join([
+              f'// {sentinel}: React_RCTAppDelegate module for Expo Swift files',
+              'module React_RCTAppDelegate {',
+              '  header "RCTReactNativeFactory.h"',
+              '  header "RCTDefaultReactNativeFactoryDelegate.h"',
+              '  export *',
+              '}', '',
+          ])
+          with open('ios/react_modmap/module.modulemap', 'w') as f:
+              f.write(modmap_content)
+          print('OK: module.modulemap written')
+
+          swift_files = [
+              ('node_modules/expo/ios/AppDelegates/ExpoReactNativeFactory.swift', 'import React\n'),
+              ('node_modules/expo/ios/AppDelegates/ExpoReactNativeFactoryDelegate.swift', 'import React\n'),
+              ('node_modules/expo/ios/AppDelegates/ExpoAppDelegate.swift', 'import ReactAppDependencyProvider\n'),
+          ]
+          for path, trigger in swift_files:
+              if not os.path.exists(path):
+                  print(f'WARNING: {path} not found — skipping'); continue
+              with open(path, 'r') as f:
+                  content = f.read()
+              if 'import React_RCTAppDelegate' in content:
+                  print(f'OK: {path} already patched'); continue
+              if trigger in content:
+                  with open(path, 'w') as f:
+                      f.write(content.replace(trigger, trigger + 'import React_RCTAppDelegate\n', 1))
+                  print(f'OK: {path} — added import React_RCTAppDelegate')
+              else:
+                  m = _re.search(r'^import \S+', content, _re.MULTILINE)
+                  pos = m.end() if m else 0
+                  with open(path, 'w') as f:
+                      f.write(content[:pos] + '\nimport React_RCTAppDelegate' + content[pos:])
+                  print(f'WARNING: trigger not found — prepended import in {path}')
+          PYEOF
+
+      - name: Fix generated iOS headers + patch RCTAppDependencyProvider.mm
+        run: |
+          GENERATED_DIR="ios/build/generated/ios"
+          PODS_REACTCODEGEN="ios/Pods/Headers/Public/ReactCodegen"
+          mkdir -p "$PODS_REACTCODEGEN"
+          ls "$GENERATED_DIR"/*.h 2>/dev/null || echo "EMPTY"
+          if ls "$PODS_REACTCODEGEN"/*.h 1>/dev/null 2>&1; then
+            find "$PODS_REACTCODEGEN" -maxdepth 1 -name "*.h" -exec cp -n {} "$GENERATED_DIR/" \;
+            echo "Headers copied"
+          fi
+          python3 - << 'PYEOF'
+          import re, os
+          mm_file = 'ios/build/generated/ios/RCTAppDependencyProvider.mm'
+          if not os.path.exists(mm_file):
+              print('RCTAppDependencyProvider.mm not found — skipping'); exit(0)
+          with open(mm_file, 'r') as f:
+              content = f.read()
+          original = content
+          content = re.sub(r'#import\s+<ReactCodegen/([^>]+\.h)>',
+                           lambda m: '#import "' + m.group(1) + '"', content)
+          if content != original:
+              with open(mm_file, 'w') as f:
+                  f.write(content)
+              print('OK: RCTAppDependencyProvider.mm patched — relative imports')
+          else:
+              print('INFO: No <ReactCodegen/X.h> imports found')
+          PYEOF
+
+      # ------------------------------------------------------------------ compile check
+      - name: "xcodebuild — verify Swift compilation (simulator, NO signing)"
+        run: |
+          WORKSPACE=$(find ios -maxdepth 1 -name "*.xcworkspace" | head -1)
+          SCHEME=$(basename "${WORKSPACE%.xcworkspace}")
+          echo "workspace=$WORKSPACE  scheme=$SCHEME"
+
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination "generic/platform=iOS Simulator" \
+            build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            2>&1 | tee /tmp/xcodebuild_test.log
+          EXIT=${PIPESTATUS[0]}
+
+          if [ $EXIT -ne 0 ]; then
+            echo ""
+            echo "=== ERRORS ==="
+            grep "error:" /tmp/xcodebuild_test.log | grep -v "\-Werror" | head -30
+            echo ""
+            echo "=== UNDEFINED SYMBOLS ==="
+            grep -A3 "Undefined symbols" /tmp/xcodebuild_test.log | head -20
+          fi
+          exit $EXIT
+
+      - name: Upload build log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-test-log
+          path: /tmp/xcodebuild_test.log

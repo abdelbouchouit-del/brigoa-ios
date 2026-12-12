@@ -1,4 +1,4 @@
-workflows:
+﻿workflows:
   ios-production:
     name: BRI GO AI — iOS Production & TestFlight
     instance_type: mac_mini_m2
@@ -382,12 +382,13 @@ workflows:
               print('OK: Expo header fix already present')
 
           expo_swift_include_fix = '''
-            # React_RCTAppDelegate module: set SWIFT_INCLUDE_PATHS ONLY on Expo + ExpoModulesCore.
-            # DO NOT use $(inherited) — it brings in xcconfig paths that may contain a competing
-            # React_RCTAppDelegate module map (from CocoaPods), overriding our stub and breaking
-            # symbol visibility (RCTReleaseLevel, RCTReactNativeFactoryDelegate not in scope).
-            # Build #87 proof: Expo-only, no $(inherited) → ExpoReactNativeFactory.swift compiled OK.
-            # Expo/ExpoModulesCore compile fine with react_modmap_abs alone (verified Build #87/#88).
+            # React_RCTAppDelegate module: set SWIFT_INCLUDE_PATHS on Expo + ExpoModulesCore.
+            # ExpoModulesCore: NO $(inherited) — avoids competing React_RCTAppDelegate module map
+            #   from xcconfig that overrides our stub and breaks symbol visibility.
+            # Expo: MUST keep $(inherited) — needs ExpoModulesCore.swiftmodule in
+            #   $(PODS_BUILD_DIR)/Products/... to resolve ExpoAppDelegateSubscriberManager methods.
+            # Build #90 root cause: removing $(inherited) from Expo broke
+            #   ExpoAppDelegateSubscriberManager — has no member application — exit 65.
             react_modmap_abs = File.join(installer.pods_project.path.dirname.parent.to_s, 'react_modmap')
             puts "[patch] react_modmap absolute path: #{react_modmap_abs}"
             REACT_APPDELEGATE_TARGETS = ['Expo', 'ExpoModulesCore']
@@ -397,7 +398,11 @@ workflows:
               target.build_configurations.each do |config|
                 sip = config.build_settings['SWIFT_INCLUDE_PATHS']
                 unless sip.is_a?(String) && sip.include?('react_modmap')
-                  config.build_settings['SWIFT_INCLUDE_PATHS'] = react_modmap_abs
+                  if target.name == 'ExpoModulesCore'
+                    config.build_settings['SWIFT_INCLUDE_PATHS'] = react_modmap_abs
+                  else
+                    config.build_settings['SWIFT_INCLUDE_PATHS'] = "#{react_modmap_abs} $(inherited)"
+                  end
                   swift_patch_count += 1
                 end
               end
