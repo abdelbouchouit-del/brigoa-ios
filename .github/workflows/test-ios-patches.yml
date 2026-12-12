@@ -1,4 +1,4 @@
-name: "iOS Patches — Test (Simulator, no signing)"
+﻿name: "iOS Patches — Test (Simulator, no signing)"
 
 # Runs on every push to codemagic.yaml or this workflow file.
 # Goal: validate ALL patch scripts + pod install + Swift compilation
@@ -13,7 +13,7 @@ on:
 jobs:
   test-patches:
     name: "Patch + pod install + xcodebuild (simulator)"
-    runs-on: macos-14          # Apple Silicon M1 — same arch as Codemagic mac_mini_m2
+    runs-on: macos-13          # Intel x86 Ventura — gratuit pour repos publics (macos-14 XL non dispo)
 
     steps:
       # ------------------------------------------------------------------ setup
