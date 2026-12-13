@@ -561,31 +561,58 @@ jobs:
           else:
               print('WARNING: RCTDependencyProvider.h stub not found in react_modmap')
 
-          # --- create RCTThirdPartyComponentsProvider.h stub if absent ---
-          # expo prebuild does NOT generate this file for BRIGOAI (no third-party Fabric components).
-          # RCTAppDependencyProvider.mm imports it at line 8 after our <ReactCodegen/X.h> patch.
-          thirdparty_h = os.path.join(gen_ios, 'RCTThirdPartyComponentsProvider.h')
-          if not os.path.exists(thirdparty_h):
-              os.makedirs(gen_ios, exist_ok=True)
-              with open(thirdparty_h, 'w') as f:
-                  f.write(
-                      '// codemagic-bridge: generated stub — no third-party Fabric components\n'
-                      '#pragma once\n'
-                      '#import <Foundation/Foundation.h>\n'
-                      '@protocol RCTComponentViewProtocol;\n'
-                      '\n'
-                      'NS_ASSUME_NONNULL_BEGIN\n'
-                      '\n'
-                      'static inline NSDictionary<NSString *, Class<RCTComponentViewProtocol>> *\n'
-                      'RCTThirdPartyFabricComponents(void) {\n'
-                      '  return @{};\n'
-                      '}\n'
-                      '\n'
-                      'NS_ASSUME_NONNULL_END\n'
-                  )
-              print('OK: RCTThirdPartyComponentsProvider.h stub created in build/generated/ios/')
+          # --- auto-stub: scan all quoted imports in patched .mm and create stubs for missing files ---
+          # expo prebuild does NOT generate all ReactCodegen provider headers for BRIGOAI.
+          # After our <ReactCodegen/X.h>→"X.h" patch, missing ones cause fatal include errors.
+          # Strategy: read the patched .mm, find all "X.h" quoted imports, create minimal stubs
+          # for any that don't exist in ios/build/generated/ios/.
+
+          import re as _re2
+
+          # Provide content for specific well-known providers that have inline functions
+          KNOWN_STUBS = {
+              'RCTThirdPartyComponentsProvider.h': (
+                  '// codemagic-bridge: stub — no third-party Fabric components\n'
+                  '#pragma once\n'
+                  '#import <Foundation/Foundation.h>\n'
+                  '@protocol RCTComponentViewProtocol;\n'
+                  'NS_ASSUME_NONNULL_BEGIN\n'
+                  'static inline NSDictionary<NSString *, Class<RCTComponentViewProtocol>> *\n'
+                  'RCTThirdPartyFabricComponents(void) { return @{}; }\n'
+                  'NS_ASSUME_NONNULL_END\n'
+              ),
+              'RCTUnstableModulesRequiringMainQueueSetupProvider.h': (
+                  '// codemagic-bridge: stub — no unstable modules requiring main queue setup\n'
+                  '#pragma once\n'
+                  '#import <Foundation/Foundation.h>\n'
+                  'NS_ASSUME_NONNULL_BEGIN\n'
+                  'static inline NSArray<NSString *> *\n'
+                  'RCTUnstableModulesRequiringMainQueueSetup(void) { return @[]; }\n'
+                  'NS_ASSUME_NONNULL_END\n'
+              ),
+          }
+
+          mm_path = os.path.join(gen_ios, 'RCTAppDependencyProvider.mm')
+          if os.path.exists(mm_path):
+              with open(mm_path) as f:
+                  mm_text = f.read()
+              quoted = _re2.findall(r'#import\s+"([A-Z][^"]+\.h)"', mm_text)
+              for h in quoted:
+                  h_path = os.path.join(gen_ios, h)
+                  if not os.path.exists(h_path):
+                      content = KNOWN_STUBS.get(h,
+                          f'// codemagic-bridge: generated stub — {h}\n'
+                          '#pragma once\n'
+                          '#import <Foundation/Foundation.h>\n'
+                      )
+                      os.makedirs(gen_ios, exist_ok=True)
+                      with open(h_path, 'w') as f:
+                          f.write(content)
+                      print(f'OK: auto-stub created for missing {h}')
+                  else:
+                      print(f'OK: {h} already exists — no stub needed')
           else:
-              print('INFO: RCTThirdPartyComponentsProvider.h already exists — no stub needed')
+              print('WARNING: RCTAppDependencyProvider.mm not found — skipping auto-stub scan')
           PYEOF
 
       # ------------------------------------------------------------------ compile check
