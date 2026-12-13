@@ -390,6 +390,7 @@ jobs:
                   'NS_ASSUME_NONNULL_BEGIN',
                   'typedef NS_ENUM(NSInteger, RCTReleaseLevel) { Canary, Experimental, Stable };',
                   '@protocol RCTReactNativeFactoryDelegate <NSObject>','- (NSURL *__nullable)bundleURL;',
+                  '- (BOOL)newArchEnabled;',
                   '@optional','- (id __nullable)dependencyProvider;','@end',
                   '@interface RCTReactNativeFactory : NSObject',
                   '- (instancetype)initWithDelegate:(id<RCTReactNativeFactoryDelegate>)delegate;',
@@ -403,8 +404,13 @@ jobs:
                   '@property (nonatomic, weak) id<RCTReactNativeFactoryDelegate> delegate;',
                   '@end','NS_ASSUME_NONNULL_END']),
               'RCTDefaultReactNativeFactoryDelegate.h': lambda: make_stub('RCTDefaultReactNativeFactoryDelegate.h', [
-                  '#import <UIKit/UIKit.h>','#import "RCTReactNativeFactory.h"','NS_ASSUME_NONNULL_BEGIN',
+                  '#import <UIKit/UIKit.h>','#import "RCTReactNativeFactory.h"',
+                  '@class RCTBridge;','@protocol RCTBridgeDelegate;','NS_ASSUME_NONNULL_BEGIN',
                   '@interface RCTDefaultReactNativeFactoryDelegate : UIResponder <RCTReactNativeFactoryDelegate>',
+                  '- (UIView *)createRootViewWith:(RCTBridge *)bridge moduleName:(NSString *)moduleName initProps:(NSDictionary *_Nullable)initProps;',
+                  '- (RCTBridge *)createBridgeWith:(id<RCTBridgeDelegate>)delegate launchOptions:(NSDictionary *_Nullable)launchOptions;',
+                  '- (void)customize:(UIView *)rootView;',
+                  '- (UIViewController *)createRootViewController;',
                   '@end','NS_ASSUME_NONNULL_END']),
           }
 
@@ -542,6 +548,28 @@ jobs:
                   print('INFO: umbrella already includes our stubs')
           else:
               print('ERROR: React-RCTAppDelegate-umbrella.h not found anywhere in ios/Pods')
+
+          # BUILD #100 FIX: patch ExpoReactNativeFactory.swift — 4-param RCTRootViewFactoryConfiguration
+          # RN 0.76.5 only has initWithBundleURLBlock:newArchEnabled:turboModuleEnabled:bridgelessEnabled:
+          # but Expo sdk-54 calls the 2-param version. Patch to add turboModuleEnabled + bridgelessEnabled.
+          import re as _re_b100
+          expo_factory = 'node_modules/expo/ios/AppDelegates/ExpoReactNativeFactory.swift'
+          if os.path.exists(expo_factory):
+              with open(expo_factory) as f:
+                  content = f.read()
+              patched = _re_b100.sub(
+                  r'(newArchEnabled:\s*weakDelegate\.newArchEnabled\(\))(\s*\))',
+                  r'\1,\n          turboModuleEnabled: weakDelegate.newArchEnabled(),\n          bridgelessEnabled: weakDelegate.newArchEnabled()\2',
+                  content
+              )
+              if patched != content:
+                  with open(expo_factory, 'w') as f:
+                      f.write(patched)
+                  print('OK: patched ExpoReactNativeFactory.swift — added turboModuleEnabled/bridgelessEnabled')
+              else:
+                  print('WARNING: ExpoReactNativeFactory.swift RCTRootViewFactoryConfiguration patch did not apply')
+          else:
+              print('WARNING: ExpoReactNativeFactory.swift not found')
           PYEOF
 
       - name: Fix generated iOS headers + patch RCTAppDependencyProvider.mm
