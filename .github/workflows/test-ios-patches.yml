@@ -13,7 +13,7 @@ on:
 jobs:
   test-patches:
     name: "Patch + pod install + xcodebuild (simulator)"
-    runs-on: macos-13          # Intel x86 Ventura — gratuit pour repos publics (macos-14 XL non dispo)
+    runs-on: macos-latest      # Apple Silicon (macos-15 Sequoia) — meilleure disponibilité que macos-13 déprécié
 
     steps:
       # ------------------------------------------------------------------ setup
