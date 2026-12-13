@@ -281,34 +281,27 @@ jobs:
             end
           '''
 
-          # BUILD #91 FIX: ExpoModulesCore = no $(inherited), Expo = keep $(inherited)
+          # BUILD #97 FIX: Expo uses $(inherited) ONLY — the real React-RCTAppDelegate pod
+          # provides RCTReactNativeFactory via CocoaPods xcconfig.  Our stub module map was
+          # SHADOWING the real pod module for Expo (react_modmap_abs came first in SWIFT_INCLUDE_PATHS),
+          # so import React_RCTAppDelegate resolved to our non-compiling stub and left all types
+          # invisible.  ExpoModulesCore still uses our stub (no $(inherited)) because its xcconfig
+          # has a competing React_RCTAppDelegate entry that breaks symbol visibility.
           expo_swift_include_fix = '''
-            # React_RCTAppDelegate module: set SWIFT_INCLUDE_PATHS on Expo + ExpoModulesCore.
-            # ExpoModulesCore: NO $(inherited) — avoids competing React_RCTAppDelegate module map
-            #   from xcconfig that overrides our stub and breaks symbol visibility.
-            # Expo: MUST keep $(inherited) — needs ExpoModulesCore.swiftmodule in
-            #   $(PODS_BUILD_DIR)/Products/... to resolve ExpoAppDelegateSubscriberManager methods.
-            # Build #90 root cause: removing $(inherited) from Expo target broke
-            #   ExpoAppDelegateSubscriberManager — has no member application — exit 65.
             react_modmap_abs = File.join(installer.pods_project.path.dirname.parent.to_s, 'react_modmap')
             puts "[patch] react_modmap absolute path: #{react_modmap_abs}"
-            REACT_APPDELEGATE_TARGETS = ['Expo', 'ExpoModulesCore']
             swift_patch_count = 0
             installer.pods_project.targets.each do |target|
-              next unless REACT_APPDELEGATE_TARGETS.include?(target.name)
+              next unless target.name == 'ExpoModulesCore'
               target.build_configurations.each do |config|
                 sip = config.build_settings['SWIFT_INCLUDE_PATHS']
                 unless sip.is_a?(String) && sip.include?('react_modmap')
-                  if target.name == 'ExpoModulesCore'
-                    config.build_settings['SWIFT_INCLUDE_PATHS'] = react_modmap_abs
-                  else
-                    config.build_settings['SWIFT_INCLUDE_PATHS'] = "#{react_modmap_abs} $(inherited)"
-                  end
+                  config.build_settings['SWIFT_INCLUDE_PATHS'] = react_modmap_abs
                   swift_patch_count += 1
                 end
               end
             end
-            puts "[patch] react_modmap SWIFT_INCLUDE_PATHS set on #{swift_patch_count} Expo/ExpoModulesCore targets"
+            puts "[patch] react_modmap SWIFT_INCLUDE_PATHS set on #{swift_patch_count} ExpoModulesCore targets (Expo uses real pod module via $(inherited))"
           '''
 
           marker = 'post_install do |installer|\n'
