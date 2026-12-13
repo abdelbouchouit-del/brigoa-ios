@@ -495,6 +495,52 @@ jobs:
                   with open(path, 'w') as f:
                       f.write(content[:pos] + '\nimport React_RCTAppDelegate' + content[pos:])
                   print(f'WARNING: trigger not found — prepended import in {path}')
+
+          # BUILD #98 FIX: patch React-RCTAppDelegate-umbrella.h so that
+          # `import React_RCTAppDelegate` in Swift actually exposes RCTReactNativeFactory.
+          # Root cause: CocoaPods generates the umbrella at pod-install time from the
+          # pod's declared public headers.  RCTReactNativeFactory is NOT in those public
+          # headers (it is a private header in RN 0.76.5), so it is absent from the
+          # umbrella.  We already copy our stub to Headers/Public/React-RCTAppDelegate/
+          # (step above), so appending the import to the umbrella makes it visible.
+          umbrella_candidates = [
+              'ios/Pods/Headers/Public/React_RCTAppDelegate/React-RCTAppDelegate-umbrella.h',
+              'ios/Pods/Target Support Files/React-RCTAppDelegate/React-RCTAppDelegate-umbrella.h',
+          ]
+          stubs_to_umbrella = [
+              ('#import <React-RCTAppDelegate/RCTReactNativeFactory.h>', 'RCTReactNativeFactory.h'),
+              ('#import <React-RCTAppDelegate/RCTDefaultReactNativeFactoryDelegate.h>', 'RCTDefaultReactNativeFactoryDelegate.h'),
+          ]
+          import subprocess as _sp
+          umbrella_path = None
+          for cand in umbrella_candidates:
+              if os.path.exists(cand):
+                  umbrella_path = cand; break
+          if not umbrella_path:
+              result = _sp.run(['find', 'ios/Pods', '-name', 'React-RCTAppDelegate-umbrella.h'],
+                               capture_output=True, text=True)
+              found = result.stdout.strip().splitlines()
+              if found:
+                  umbrella_path = found[0]
+                  print(f'INFO: umbrella found via find: {umbrella_path}')
+          if umbrella_path:
+              with open(umbrella_path) as f:
+                  umbrella = f.read()
+              print(f'INFO: umbrella at {umbrella_path} ({len(umbrella)} bytes)')
+              print(f'INFO: umbrella content:\n{umbrella[:800]}')
+              additions = []
+              for import_line, header_name in stubs_to_umbrella:
+                  if header_name not in umbrella:
+                      additions.append(import_line)
+              if additions:
+                  with open(umbrella_path, 'a') as f:
+                      f.write('\n// Build #98: stubs for RN 0.76.5 private headers\n')
+                      f.write('\n'.join(additions) + '\n')
+                  print(f'OK: patched umbrella — added {additions}')
+              else:
+                  print('INFO: umbrella already includes our stubs')
+          else:
+              print('ERROR: React-RCTAppDelegate-umbrella.h not found anywhere in ios/Pods')
           PYEOF
 
       - name: Fix generated iOS headers + patch RCTAppDependencyProvider.mm
