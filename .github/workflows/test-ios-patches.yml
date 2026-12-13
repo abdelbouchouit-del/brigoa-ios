@@ -463,6 +463,23 @@ jobs:
               f.write(modmap_content)
           print('OK: module.modulemap written')
 
+          # Copy React-RCTAppDelegate stubs/headers to pod public headers directory.
+          # This enables <React-RCTAppDelegate/X.h> ObjC framework-style imports used by
+          # generated headers such as RCTAppDependencyProvider.h.
+          pod_public_dir = 'ios/Pods/Headers/Public/React-RCTAppDelegate'
+          os.makedirs(pod_public_dir, exist_ok=True)
+          for stub_h in ['RCTDependencyProvider.h', 'RCTArchConfiguratorProtocol.h',
+                         'RCTJSRuntimeConfiguratorProtocol.h', 'RCTUIConfiguratorProtocol.h',
+                         'RCTRootViewFactory.h', 'RCTReactNativeFactory.h',
+                         'RCTDefaultReactNativeFactoryDelegate.h']:
+              src_path = os.path.join('ios/react_modmap', stub_h)
+              dst_path = os.path.join(pod_public_dir, stub_h)
+              if os.path.exists(src_path):
+                  shutil.copy(src_path, dst_path)
+                  print(f'OK: {stub_h} -> pod public headers (ObjC framework import support)')
+              else:
+                  print(f'WARNING: {stub_h} not in react_modmap, pod header skipped')
+
           swift_files = [
               ('node_modules/expo/ios/AppDelegates/ExpoReactNativeFactory.swift', 'import React\n'),
               ('node_modules/expo/ios/AppDelegates/ExpoReactNativeFactoryDelegate.swift', 'import React\n'),
@@ -498,21 +515,51 @@ jobs:
             echo "Headers copied"
           fi
           python3 - << 'PYEOF'
-          import re, os
+          import re, os, shutil
+
+          # --- patch .mm: ReactCodegen framework imports ---
           mm_file = 'ios/build/generated/ios/RCTAppDependencyProvider.mm'
           if not os.path.exists(mm_file):
-              print('RCTAppDependencyProvider.mm not found — skipping'); exit(0)
-          with open(mm_file, 'r') as f:
-              content = f.read()
-          original = content
-          content = re.sub(r'#import\s+<ReactCodegen/([^>]+\.h)>',
-                           lambda m: '#import "' + m.group(1) + '"', content)
-          if content != original:
-              with open(mm_file, 'w') as f:
-                  f.write(content)
-              print('OK: RCTAppDependencyProvider.mm patched — relative imports')
+              print('RCTAppDependencyProvider.mm not found — skipping')
           else:
-              print('INFO: No <ReactCodegen/X.h> imports found')
+              with open(mm_file, 'r') as f:
+                  content = f.read()
+              original = content
+              content = re.sub(r'#import\s+<ReactCodegen/([^>]+\.h)>',
+                               lambda m: '#import "' + m.group(1) + '"', content)
+              if content != original:
+                  with open(mm_file, 'w') as f:
+                      f.write(content)
+                  print('OK: RCTAppDependencyProvider.mm patched — relative imports')
+              else:
+                  print('INFO: No <ReactCodegen/X.h> imports found in .mm')
+
+          # --- patch .h: React-RCTAppDelegate framework imports ---
+          h_file = 'ios/build/generated/ios/RCTAppDependencyProvider.h'
+          if not os.path.exists(h_file):
+              print('RCTAppDependencyProvider.h not found — skipping')
+          else:
+              with open(h_file, 'r') as f:
+                  h_content = f.read()
+              h_original = h_content
+              h_content = re.sub(r'#import\s+<React-RCTAppDelegate/([^>]+\.h)>',
+                                 lambda m: '#import "' + m.group(1) + '"', h_content)
+              if h_content != h_original:
+                  with open(h_file, 'w') as f:
+                      f.write(h_content)
+                  print('OK: RCTAppDependencyProvider.h patched — relative imports for React-RCTAppDelegate')
+              else:
+                  print('INFO: No <React-RCTAppDelegate/X.h> imports found in .h')
+
+          # --- copy RCTDependencyProvider.h stub into generated/ios (supports quoted import) ---
+          stub_src = 'ios/react_modmap/RCTDependencyProvider.h'
+          gen_ios = 'ios/build/generated/ios'
+          if os.path.exists(stub_src):
+              os.makedirs(gen_ios, exist_ok=True)
+              shutil.copy(stub_src, os.path.join(gen_ios, 'RCTDependencyProvider.h'))
+              print('OK: RCTDependencyProvider.h stub -> build/generated/ios/')
+          else:
+              print('WARNING: RCTDependencyProvider.h stub not found in react_modmap')
           PYEOF
 
       # ------------------------------------------------------------------ compile check
