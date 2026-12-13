@@ -391,7 +391,11 @@ jobs:
                   'typedef NS_ENUM(NSInteger, RCTReleaseLevel) { Canary, Experimental, Stable };',
                   '@protocol RCTReactNativeFactoryDelegate <NSObject>','- (NSURL *__nullable)bundleURL;',
                   '- (BOOL)newArchEnabled;',
-                  '@optional','- (id __nullable)dependencyProvider;','@end',
+                  '@optional','- (id __nullable)dependencyProvider;',
+                  '- (NSArray *)extraModulesFor:(id)bridge NS_SWIFT_NAME(extraModules(for:));',
+                  '- (NSDictionary<NSString *, Class> *)extraLazyModuleClassesFor:(id)bridge NS_SWIFT_NAME(extraLazyModuleClasses(for:));',
+                  '- (BOOL)bridge:(id)bridge didNotFindModule:(NSString *)moduleName;',
+                  '@end',
                   '@interface RCTReactNativeFactory : NSObject',
                   '- (instancetype)initWithDelegate:(id<RCTReactNativeFactoryDelegate>)delegate;',
                   '- (instancetype)initWithDelegate:(id<RCTReactNativeFactoryDelegate>)delegate releaseLevel:(RCTReleaseLevel)releaseLevel;',
@@ -411,6 +415,7 @@ jobs:
                   '- (RCTBridge *)createBridgeWith:(id<RCTBridgeDelegate>)delegate launchOptions:(NSDictionary *_Nullable)launchOptions;',
                   '- (void)customize:(UIView *)rootView;',
                   '- (UIViewController *)createRootViewController;',
+                  '- (void)loadSourceFor:(id)bridge onProgress:(id)onProgress onComplete:(id)onComplete NS_SWIFT_NAME(loadSource(for:onProgress:onComplete:));',
                   '@end','NS_ASSUME_NONNULL_END']),
           }
 
@@ -570,6 +575,51 @@ jobs:
                   print('WARNING: ExpoReactNativeFactory.swift RCTRootViewFactoryConfiguration patch did not apply')
           else:
               print('WARNING: ExpoReactNativeFactory.swift not found')
+
+          # BUILD #101 FIX A: add missing properties to RCTRootViewFactoryConfiguration
+          # RN 0.76.5 RCTRootViewFactory.h lacks jsRuntimeConfiguratorDelegate and
+          # loadSourceForBridgeWithProgress which Expo sdk-54 uses. Patch the pod public header.
+          import re as _re_b101
+          rrvf_public = 'ios/Pods/Headers/Public/React-RCTAppDelegate/RCTRootViewFactory.h'
+          if os.path.exists(rrvf_public):
+              with open(rrvf_public) as f:
+                  rrvf = f.read()
+              b101_props = []
+              if 'jsRuntimeConfiguratorDelegate' not in rrvf:
+                  b101_props.append('@property (nonatomic, nullable) id jsRuntimeConfiguratorDelegate;')
+              if 'loadSourceForBridgeWithProgress' not in rrvf:
+                  b101_props.append(
+                      'typedef void (^RCTLoadSourceForBridgeBlock)(id bridge, id onProgress, id onComplete);\n'
+                      '@property (nonatomic, nullable) RCTLoadSourceForBridgeBlock loadSourceForBridgeWithProgress;'
+                  )
+              if b101_props:
+                  insert = '\n// BUILD #101: Expo sdk-54 properties missing in RN 0.76.5\n' + '\n'.join(b101_props) + '\n'
+                  rrvf2 = _re_b101.sub(
+                      r'@end\s*\n\s*#pragma mark - RCTRootViewFactory',
+                      insert + '@end\n\n#pragma mark - RCTRootViewFactory',
+                      rrvf, count=1
+                  )
+                  if rrvf2 != rrvf:
+                      with open(rrvf_public, 'w') as f:
+                          f.write(rrvf2)
+                      print(f'OK: patched RCTRootViewFactory.h — added {len(b101_props)} property(ies)')
+                  else:
+                      print('WARNING: RCTRootViewFactory.h marker not found — trying @end before @interface RCTRootViewFactory')
+                      rrvf2 = _re_b101.sub(
+                          r'@end\s*\n\s*@interface RCTRootViewFactory',
+                          insert + '@end\n\n@interface RCTRootViewFactory',
+                          rrvf, count=1
+                      )
+                      if rrvf2 != rrvf:
+                          with open(rrvf_public, 'w') as f:
+                              f.write(rrvf2)
+                          print('OK: RCTRootViewFactory.h patched (alt marker)')
+                      else:
+                          print('WARNING: Could not patch RCTRootViewFactory.h — no marker found')
+              else:
+                  print('INFO: RCTRootViewFactory.h already has jsRuntimeConfiguratorDelegate and loadSourceForBridgeWithProgress')
+          else:
+              print(f'WARNING: {rrvf_public} not found — skipping Build 101 patch A')
           PYEOF
 
       - name: Fix generated iOS headers + patch RCTAppDependencyProvider.mm
