@@ -560,6 +560,32 @@ jobs:
               print('OK: RCTDependencyProvider.h stub -> build/generated/ios/')
           else:
               print('WARNING: RCTDependencyProvider.h stub not found in react_modmap')
+
+          # --- create RCTThirdPartyComponentsProvider.h stub if absent ---
+          # expo prebuild does NOT generate this file for BRIGOAI (no third-party Fabric components).
+          # RCTAppDependencyProvider.mm imports it at line 8 after our <ReactCodegen/X.h> patch.
+          thirdparty_h = os.path.join(gen_ios, 'RCTThirdPartyComponentsProvider.h')
+          if not os.path.exists(thirdparty_h):
+              os.makedirs(gen_ios, exist_ok=True)
+              with open(thirdparty_h, 'w') as f:
+                  f.write(
+                      '// codemagic-bridge: generated stub — no third-party Fabric components\n'
+                      '#pragma once\n'
+                      '#import <Foundation/Foundation.h>\n'
+                      '@protocol RCTComponentViewProtocol;\n'
+                      '\n'
+                      'NS_ASSUME_NONNULL_BEGIN\n'
+                      '\n'
+                      'static inline NSDictionary<NSString *, Class<RCTComponentViewProtocol>> *\n'
+                      'RCTThirdPartyFabricComponents(void) {\n'
+                      '  return @{};\n'
+                      '}\n'
+                      '\n'
+                      'NS_ASSUME_NONNULL_END\n'
+                  )
+              print('OK: RCTThirdPartyComponentsProvider.h stub created in build/generated/ios/')
+          else:
+              print('INFO: RCTThirdPartyComponentsProvider.h already exists — no stub needed')
           PYEOF
 
       # ------------------------------------------------------------------ compile check
