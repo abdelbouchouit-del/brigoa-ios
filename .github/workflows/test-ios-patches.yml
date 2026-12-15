@@ -86,8 +86,9 @@ jobs:
                   content = f.read()
           except FileNotFoundError:
               print('EXAppDelegateWrapper.h not found — skipping'); sys.exit(0)
+          # BUILD #104: revert — keep RCTReactNativeFactoryDelegate conformance so .mm can call protocol methods
           old = '@interface EXAppDelegateWrapper : NSObject <UIApplicationDelegate, UISceneDelegate, RCTReactNativeFactoryDelegate>'
-          new = '@interface EXAppDelegateWrapper : NSObject <UIApplicationDelegate, UISceneDelegate>'
+          new = '@interface EXAppDelegateWrapper : NSObject <UIApplicationDelegate, UISceneDelegate, RCTReactNativeFactoryDelegate>'
           if old in content:
               with open(filepath, 'w') as f:
                   f.write(content.replace(old, new))
@@ -393,6 +394,10 @@ jobs:
                   '@protocol RCTReactNativeFactoryDelegate <NSObject>','- (NSURL *__nullable)bundleURL;',
                   '- (BOOL)newArchEnabled;',
                   '@optional','- (id __nullable)dependencyProvider;',
+                  '- (UIViewController *)createRootViewController;',
+                  '- (void)customizeRootView:(UIView *)rootView;',
+                  '- (id _Nullable)getModuleInstanceFromClass:(Class)moduleClass;',
+                  '- (NSString *)getModuleClassFromName:(NSString *)name;',
                   '- (NSArray<id<RCTBridgeModule>> *)extraModulesFor:(id)bridge NS_SWIFT_NAME(extraModules(for:));',
                   '- (NSDictionary<NSString *, Class> *)extraLazyModuleClassesFor:(id)bridge NS_SWIFT_NAME(extraLazyModuleClasses(for:));',
                   '- (BOOL)bridge:(id)bridge didNotFindModule:(NSString *)moduleName;',
@@ -414,7 +419,7 @@ jobs:
                   '@interface RCTDefaultReactNativeFactoryDelegate : UIResponder <RCTReactNativeFactoryDelegate>',
                   '- (UIView *)createRootViewWith:(RCTBridge *)bridge moduleName:(NSString *)moduleName initProps:(NSDictionary *_Nullable)initProps;',
                   '- (RCTBridge *)createBridgeWith:(id<RCTBridgeDelegate>)delegate launchOptions:(NSDictionary *_Nullable)launchOptions;',
-                  '- (void)customize:(UIView *)rootView;',
+                  '- (void)customizeRootView:(UIView *)rootView;',
                   '- (UIViewController *)createRootViewController;',
                   '- (void)loadSourceFor:(id)bridge onProgress:(id)onProgress onComplete:(id)onComplete NS_SWIFT_NAME(loadSource(for:onProgress:onComplete:));',
                   '@end','NS_ASSUME_NONNULL_END']),
