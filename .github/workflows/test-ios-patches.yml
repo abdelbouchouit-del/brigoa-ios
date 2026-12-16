@@ -792,9 +792,22 @@ jobs:
           fi
           exit $EXIT
 
-      - name: Upload build log (on failure)
+      - name: Extract errors (on failure)
+        if: failure()
+        run: |
+          echo "=== BUILD ERRORS ===" > /tmp/xcodebuild_errors.txt
+          grep "error:" /tmp/xcodebuild_test.log | grep -v "\-Werror" | head -50 >> /tmp/xcodebuild_errors.txt
+          echo "" >> /tmp/xcodebuild_errors.txt
+          echo "=== UNDEFINED SYMBOLS ===" >> /tmp/xcodebuild_errors.txt
+          grep -A3 "Undefined symbols" /tmp/xcodebuild_test.log | head -30 >> /tmp/xcodebuild_errors.txt
+          echo "" >> /tmp/xcodebuild_errors.txt
+          echo "=== LAST 100 LINES ===" >> /tmp/xcodebuild_errors.txt
+          tail -100 /tmp/xcodebuild_test.log >> /tmp/xcodebuild_errors.txt
+          cat /tmp/xcodebuild_errors.txt
+
+      - name: Upload errors log (on failure)
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: xcodebuild-test-log
-          path: /tmp/xcodebuild_test.log
+          name: xcodebuild-errors
+          path: /tmp/xcodebuild_errors.txt
