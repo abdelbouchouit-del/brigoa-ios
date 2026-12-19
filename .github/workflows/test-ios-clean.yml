@@ -32,8 +32,21 @@ jobs:
           node -e "const p=require('./package.json');console.log(JSON.stringify(p.dependencies,null,2))"
           npm ls react-native expo react react-native-webview react-native-iap --depth=0 || true
 
+      - name: Remove legacy patch plugin (RN 0.81 does not need it)
+        run: |
+          node -e "
+          const fs=require('fs');
+          const a=JSON.parse(fs.readFileSync('app.json','utf8'));
+          a.expo.plugins=(a.expo.plugins||[]).filter(p=>!String(p).includes('withIapPodspecFix'));
+          fs.writeFileSync('app.json',JSON.stringify(a,null,2));
+          console.log('plugins:',JSON.stringify(a.expo.plugins));
+          "
+
       - name: Expo prebuild (clean, iOS)
-        run: npx expo prebuild --clean --platform ios
+        run: npx expo prebuild --clean --platform ios --no-install
+
+      - name: CocoaPods install
+        run: cd ios && pod install --repo-update
 
       - name: xcodebuild (simulator, NO signing)
         run: |
