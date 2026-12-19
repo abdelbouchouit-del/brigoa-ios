@@ -9,12 +9,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   initConnection,
   endConnection,
+  fetchProducts,
   requestPurchase,
   getAvailablePurchases,
   finishTransaction,
   purchaseUpdatedListener,
   purchaseErrorListener,
-} from 'react-native-iap';
+} from 'expo-iap';
+
+const isCancelled = (err) => /cancel/i.test(String(err?.code ?? ''));
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 const TRIAL_MS    = 24 * 60 * 60 * 1000; // 24 heures
@@ -44,6 +47,7 @@ export default function App() {
     // 1. Connexion IAP
     try {
       await initConnection();
+      try { await fetchProducts({ skus: [PRODUCT_ID], type: 'in-app' }); } catch {}
 
       purchaseSub.current = purchaseUpdatedListener(async (purchase) => {
         if (purchase?.productId === PRODUCT_ID) {
@@ -58,7 +62,7 @@ export default function App() {
 
       errorSub.current = purchaseErrorListener((err) => {
         setPurchasing(false);
-        if (err?.code !== 'E_USER_CANCELLED') {
+        if (!isCancelled(err)) {
           Alert.alert('Erreur', "L'achat a échoué. Veuillez réessayer.");
         }
       });
@@ -98,10 +102,13 @@ export default function App() {
   async function handlePurchase() {
     setPurchasing(true);
     try {
-      await requestPurchase({ sku: PRODUCT_ID, andDangerouslyFinishTransactionAutomatically: false });
+      await requestPurchase({
+        request: { apple: { sku: PRODUCT_ID }, google: { skus: [PRODUCT_ID] } },
+        type: 'in-app',
+      });
     } catch (err) {
       setPurchasing(false);
-      if (err?.code !== 'E_USER_CANCELLED') {
+      if (!isCancelled(err)) {
         Alert.alert('Erreur', "L'achat a échoué. Vérifiez votre connexion et réessayez.");
       }
     }

@@ -27,8 +27,7 @@
       "package": "com.brigoa.expertbricolage"
     },
     "plugins": [
-      "react-native-iap",
-      "./plugins/withIapPodspecFix"
+      "expo-iap"
     ],
     "web": {
       "favicon": "./assets/favicon.png"
