@@ -59,6 +59,12 @@ jobs:
           echo "xcodebuild exit code: $EXIT"
           echo "=== BUILD ERRORS ===" | tee /tmp/xcodebuild_errors.txt
           grep "error:" /tmp/xcodebuild_clean.log | grep -v "\-Werror" | head -50 | tee -a /tmp/xcodebuild_errors.txt
+          echo "=== DUPLICATES (with files) ===" | tee -a /tmp/xcodebuild_errors.txt
+          grep -A3 "duplicate symbol" /tmp/xcodebuild_clean.log | head -24 | cut -c1-300 | tee -a /tmp/xcodebuild_errors.txt
+          echo "=== PODFILE.LOCK openiap/ExpoIap ===" | tee -a /tmp/xcodebuild_errors.txt
+          grep -n -i -E "openiap|ExpoIap" ios/Podfile.lock | head -20 | tee -a /tmp/xcodebuild_errors.txt
+          echo "=== PODFILE openiap/use_frameworks ===" | tee -a /tmp/xcodebuild_errors.txt
+          grep -n -i -E "openiap|use_frameworks|linkage" ios/Podfile | head -10 | tee -a /tmp/xcodebuild_errors.txt
           echo "=== UNDEFINED SYMBOLS ===" | tee -a /tmp/xcodebuild_errors.txt
           grep -A3 "Undefined symbols" /tmp/xcodebuild_clean.log | head -30 | tee -a /tmp/xcodebuild_errors.txt
           echo "=== LAST 40 LINES ===" | tee -a /tmp/xcodebuild_errors.txt
