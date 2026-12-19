@@ -1,0 +1,70 @@
+name: "iOS Clean — versions alignees, SANS patch (Simulator)"
+
+# Test de la methode "propre" : on aligne expo / react-native / react / webview
+# via `expo install --fix` puis on compile tel quel, sans aucun stub ni patch.
+on:
+  push:
+    paths:
+      - ".github/workflows/test-ios-clean.yml"
+  workflow_dispatch:
+
+jobs:
+  clean-build:
+    name: "Aligner les versions + prebuild + xcodebuild (simulator)"
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install npm dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Align versions with the Expo SDK (expo install --fix)
+        run: |
+          npx expo install --fix -- --legacy-peer-deps
+          echo "=== versions apres alignement ==="
+          node -e "const p=require('./package.json');console.log(JSON.stringify(p.dependencies,null,2))"
+          npm ls react-native expo react react-native-webview react-native-iap --depth=0 || true
+
+      - name: Expo prebuild (clean, iOS)
+        run: npx expo prebuild --clean --platform ios
+
+      - name: xcodebuild (simulator, NO signing)
+        run: |
+          WORKSPACE=$(find ios -maxdepth 1 -name "*.xcworkspace" | head -1)
+          SCHEME=$(basename "${WORKSPACE%.xcworkspace}")
+          echo "workspace=$WORKSPACE scheme=$SCHEME"
+          set +e
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination "generic/platform=iOS Simulator" \
+            build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            > /tmp/xcodebuild_clean.log 2>&1
+          EXIT=$?
+          echo "xcodebuild exit code: $EXIT"
+          echo "=== BUILD ERRORS ===" | tee /tmp/xcodebuild_errors.txt
+          grep "error:" /tmp/xcodebuild_clean.log | grep -v "\-Werror" | head -50 | tee -a /tmp/xcodebuild_errors.txt
+          echo "=== UNDEFINED SYMBOLS ===" | tee -a /tmp/xcodebuild_errors.txt
+          grep -A3 "Undefined symbols" /tmp/xcodebuild_clean.log | head -30 | tee -a /tmp/xcodebuild_errors.txt
+          echo "=== LAST 40 LINES ===" | tee -a /tmp/xcodebuild_errors.txt
+          tail -40 /tmp/xcodebuild_clean.log | tee -a /tmp/xcodebuild_errors.txt
+          exit $EXIT
+
+      - name: Upload errors (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-clean-errors
+          path: /tmp/xcodebuild_errors.txt
