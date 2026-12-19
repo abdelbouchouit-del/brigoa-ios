@@ -428,6 +428,8 @@ jobs:
                   '#import <UIKit/UIKit.h>','#import "RCTReactNativeFactory.h"',
                   '@class RCTBridge;','@protocol RCTBridgeDelegate;','NS_ASSUME_NONNULL_BEGIN',
                   '@interface RCTDefaultReactNativeFactoryDelegate : UIResponder <RCTReactNativeFactoryDelegate>',
+                  '// BUILD #110: AppDelegate.swift overrides sourceURL(for:) — must exist on the superclass',
+                  '- (NSURL *__nullable)sourceURLForBridge:(RCTBridge *)bridge NS_SWIFT_NAME(sourceURL(for:));',
                   '- (UIView *)createRootViewWith:(RCTBridge *)bridge moduleName:(NSString *)moduleName initProps:(NSDictionary *_Nullable)initProps;',
                   '- (RCTBridge *)createBridgeWith:(id<RCTBridgeDelegate>)delegate launchOptions:(NSDictionary *_Nullable)launchOptions;',
                   '- (void)customizeRootView:(UIView *)rootView NS_SWIFT_NAME(customize(_:));',
