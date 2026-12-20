@@ -1,6 +1,7 @@
 name: "iOS Clean — versions alignees, SANS patch (Simulator)"
 
 # Test de la methode "propre" : on aligne expo / react-native / react / webview
+# Rerun: expo-iap pinned to 6.3.0 (pod openiap, no duplicate OpenIAP symbols)
 # via `expo install --fix` puis on compile tel quel, sans aucun stub ni patch.
 on:
   push:
